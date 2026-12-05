@@ -585,6 +585,12 @@ body.settings-body {
 .settings {
   padding: 20px 24px;
   font-size: 14px;
+  /* ウィンドウの高さいっぱいに使い、ユーザー辞書の一覧を下端まで伸ばす */
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
 }
 
 .settings h1 {
@@ -693,6 +699,8 @@ body.settings-body {
 .user-dictionary {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .user-word-form {
@@ -716,7 +724,8 @@ body.settings-body {
 }
 
 .user-word-list {
-  max-height: 330px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   border-top: 1px solid var(--divider);
 }

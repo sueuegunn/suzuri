@@ -72,7 +72,7 @@ fn open_settings(app: &tauri::AppHandle) {
     }
     let built = tauri::WebviewWindowBuilder::new(app, SETTINGS_LABEL, tauri::WebviewUrl::App("index.html#settings".into()))
         .title("スズリの設定")
-        .inner_size(480.0, 600.0)
+        .inner_size(480.0, 680.0)
         .resizable(false)
         .center()
         .build();
