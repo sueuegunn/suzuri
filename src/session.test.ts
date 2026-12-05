@@ -3,6 +3,7 @@ import {
   carrySelections,
   clampPin,
   emptySession,
+  historyEntries,
   mergeRange,
   punctuationFences,
   rangeAround,
@@ -207,5 +208,45 @@ describe("typeRomaji", () => {
 describe("shiftRomaji", () => {
   it("drops removed letters and shifts later ones", () => {
     expect(shiftRomaji([0, 2, 5], 2, 1, 3)).toEqual([0, 7]);
+  });
+});
+
+describe("historyEntries", () => {
+  const seg = (start: number, end: number, reading: string, candidates: string[], selected = 0) => ({
+    start,
+    end,
+    reading,
+    candidates,
+    selected,
+  });
+  const entry = (kana: string, extra: Partial<typeof emptySession> = {}) => ({ ...emptySession, kana, ...extra });
+
+  it("puts the previous state first and drops saved entries with the same reading", () => {
+    const prev = entry("いぬ", { caret: 1 });
+    const list = historyEntries(prev, [entry("いぬ"), entry("ねこ")]);
+    expect(list.map((s) => s.kana)).toEqual(["いぬ", "ねこ"]);
+    // 入力カーソルは末尾に置く
+    expect(list[0].caret).toBe(2);
+  });
+
+  it("keeps segments, selections and pins that cover the reading", () => {
+    const segments = [seg(0, 2, "いぬ", ["犬", "イヌ"], 1)];
+    const [s] = historyEntries(emptySession, [entry("いぬ", { segments, pinned: [2] })]);
+    expect(s.segments).toEqual(segments);
+    expect(s.pinned).toEqual([2]);
+  });
+
+  it("drops broken entries and segments that do not reach the end", () => {
+    const list = historyEntries(emptySession, [
+      null,
+      { kana: 1 },
+      entry(""),
+      entry("いぬ", { segments: [seg(0, 1, "い", ["胃"])] }),
+      entry("ねこ", { segments: [seg(0, 2, "ねこ", ["猫"], 3)] }),
+    ]);
+    expect(list.map((s) => [s.kana, s.segments])).toEqual([
+      ["いぬ", null],
+      ["ねこ", null],
+    ]);
   });
 });

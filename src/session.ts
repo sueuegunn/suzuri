@@ -271,3 +271,48 @@ export function typeRomaji(s: Session, ch: string): RomajiEdit {
   }
   return { pos: s.caret, removed: 0, ...feed(s.pending, ch, chars[s.caret - 1]) };
 }
+
+/** 数の並びか */
+function isNumbers(x: unknown): x is number[] {
+  return Array.isArray(x) && x.every((n) => Number.isInteger(n));
+}
+
+/** 文節の並びか（候補と選んでいる番号がそろっているか） */
+function isSegments(x: unknown): x is Segment[] {
+  return (
+    Array.isArray(x) &&
+    x.every(
+      (s) =>
+        Number.isInteger(s?.start) &&
+        Number.isInteger(s?.end) &&
+        typeof s?.reading === "string" &&
+        Array.isArray(s?.candidates) &&
+        s.candidates.every((c: unknown) => typeof c === "string") &&
+        Number.isInteger(s?.selected) &&
+        s.selected >= 0 &&
+        s.selected < s.candidates.length,
+    )
+  );
+}
+
+/**
+ * 入力の履歴のファイルから読んだものを、入力中の状態にする。形が違う・読みが空なら null。
+ * 文節が読みの末尾までそろっていなければ、変換前として持つ（呼び出した側で変換し直す）
+ */
+export function sessionFrom(x: unknown): Session | null {
+  const v = x as Partial<Session> | null;
+  if (typeof v?.kana !== "string" || v.kana === "" || !isNumbers(v.pinned) || !isNumbers(v.romaji)) return null;
+  const n = length(v.kana);
+  const segments = isSegments(v.segments) && v.segments.at(-1)?.end === n ? v.segments : null;
+  return { kana: v.kana, caret: n, pending: "", segments, pinned: v.pinned, romaji: v.romaji };
+}
+
+/**
+ * ↑↓でたどる入力の履歴（新しい順）。先頭は前回で、保存した履歴のうち前回と同じ読みのものは除く。
+ * 保存しない設定（件数 0）でも、前回だけはたどれる
+ */
+export function historyEntries(previous: Session, saved: unknown[]): Session[] {
+  const prev = sessionFrom(previous);
+  const rest = saved.map(sessionFrom).filter((s): s is Session => s !== null && s.kana !== prev?.kana);
+  return prev ? [prev, ...rest] : rest;
+}

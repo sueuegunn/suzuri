@@ -5,6 +5,7 @@ import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import {
   applyAppearance,
   engine,
+  inputHistory,
   settings,
   userDictionary,
   type Appearance,
@@ -19,7 +20,9 @@ import {
   carrySelections,
   clampPin,
   emptySession,
+  historyEntries,
   length,
+  sessionFrom,
   mergeRange,
   retypeRange,
   shiftSegments,
@@ -122,6 +125,13 @@ export default function App() {
   const [session, setSession] = useState<Session>(emptySession);
   const sessionRef = useRef(session);
   const previousRef = useRef<Session>(emptySession);
+  /** Rust 側に保存した入力の履歴（新しい順）。呼び出されるたびに読み直す */
+  const savedHistoryRef = useRef<unknown[]>([]);
+  /**
+   * ↑↓で履歴をたどっている間の、たどっている一覧と今の位置、出した状態。
+   * 出した状態から何か変えたら（打つ・ピンや候補を変える・入力カーソルを動かす）、↑↓は入力カーソルの移動に戻る
+   */
+  const browseRef = useRef<{ list: Session[]; index: number; shown: Session } | null>(null);
   const requestRef = useRef(0);
   /** 閉じてから次に呼び出されるまでの間か */
   const closedRef = useRef(false);
@@ -242,7 +252,13 @@ export default function App() {
     // 隠したときの blur でもう一度呼ばれるので、空にした画面で前回を上書きしない
     if (closedRef.current) return Promise.resolve();
     closedRef.current = true;
-    previousRef.current = settle(sessionRef.current);
+    browseRef.current = null;
+    const last = settle(sessionRef.current);
+    // 何も打たずに閉じたときは、前回を空で上書きしない
+    if (last.kana !== "") {
+      previousRef.current = last;
+      inputHistory.push(last).catch((e) => console.error(e));
+    }
     // 届く途中の変換結果を捨てる
     requestRef.current++;
     update(emptySession);
@@ -496,6 +512,42 @@ export default function App() {
    * 出ている続き（サジェスト）を採る。読みの末尾に続きのかなを足し、一致した部分から末尾までを1文節にして
    * 続きの語の表記を選ぶ。続きが出ていなければ何もしない
    */
+  /**
+   * 何も入力していないときと、履歴をたどって出したままのときに、↑で古い方・↓で新しい方の入力の履歴を出す。
+   * 一番新しいものから↓で何も入力していない状態に戻る。履歴を扱ったら true、入力カーソルの移動に任せるなら false
+   */
+  const stepHistory = (dir: -1 | 1) => {
+    const s = sessionRef.current;
+    const b = browseRef.current && browseRef.current.shown === s ? browseRef.current : null;
+    if (!b && (s.kana !== "" || s.pending !== "")) return false;
+    const list = b?.list ?? historyEntries(previousRef.current, savedHistoryRef.current);
+    const from = b?.index ?? -1;
+    const to = from - dir;
+    if (to < -1 || (to === -1 && !b)) return false;
+    // 一番古いものより前はないので、そのまま
+    if (to >= list.length) return true;
+    requestRef.current++;
+    setSuggestion(null);
+    setListFor(null);
+    if (to === -1) {
+      browseRef.current = null;
+      update(emptySession);
+      return true;
+    }
+    const entry = list[to];
+    // 変換結果が届く前に閉じたものは、変換し直す。手で置いたピンはそろわないので捨てる
+    const shown = entry.segments ? entry : { ...entry, pinned: [] };
+    browseRef.current = { list, index: to, shown };
+    update(shown);
+    if (!entry.segments) {
+      run(entry.kana, null, engine.convert(entry.kana)).then(() => {
+        const cur = browseRef.current;
+        if (cur?.index === to && sessionRef.current.kana === entry.kana) cur.shown = sessionRef.current;
+      });
+    }
+    return true;
+  };
+
   /** 出ている続き（サジェスト）を消し、消したかを返す。読みが変わるまでは同じ読みで探し直しても出さない */
   const dismissSuggestion = () => {
     const s = sessionRef.current;
@@ -876,6 +928,27 @@ export default function App() {
     };
   }, []);
 
+  // 起動したら、保存した履歴の一番新しいものを前回にする（再起動しても「前回を直す」で呼び出せる）。
+  // 設定画面で履歴を消したら、前回も忘れる
+  useEffect(() => {
+    inputHistory
+      .list()
+      .then((list) => {
+        savedHistoryRef.current = list;
+        const first = sessionFrom(list[0]);
+        if (first && previousRef.current.kana === "") previousRef.current = first;
+      })
+      .catch((e) => console.error(e));
+    const unlisten = listen("input-history-cleared", () => {
+      savedHistoryRef.current = [];
+      previousRef.current = emptySession;
+      browseRef.current = null;
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, []);
+
   const handlers = useRef({
     type,
     typeLetter,
@@ -893,6 +966,7 @@ export default function App() {
     setInputMode,
     acceptSuggestion,
     dismissSuggestion,
+    stepHistory,
   });
   handlers.current = {
     type,
@@ -911,6 +985,7 @@ export default function App() {
     setInputMode,
     acceptSuggestion,
     dismissSuggestion,
+    stepHistory,
   };
 
   useEffect(() => {
@@ -924,6 +999,12 @@ export default function App() {
         setShown(true);
       });
       update(e.payload.mode === "previous" ? previousRef.current : emptySession);
+      browseRef.current = null;
+      // 設定で件数を変えたり消したりしていることがあるので、呼び出されるたびに読み直す
+      inputHistory
+        .list()
+        .then((list) => (savedHistoryRef.current = list))
+        .catch((e) => console.error(e));
       inputModeRef.current = e.payload.input;
       setInputModeState(e.payload.input);
       setListFor(null);
@@ -1000,10 +1081,10 @@ export default function App() {
           h.moveCaret((s) => s.caret + 1);
           break;
         case "ArrowUp":
-          h.moveVertical(-1);
+          if (!h.stepHistory(-1)) h.moveVertical(-1);
           break;
         case "ArrowDown":
-          h.moveVertical(1);
+          if (!h.stepHistory(1)) h.moveVertical(1);
           break;
         case "Home":
           h.moveCaret(() => 0);

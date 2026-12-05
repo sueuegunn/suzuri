@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod input_history;
 mod overlay;
 mod platform;
 mod settings;
@@ -35,6 +36,8 @@ pub struct AppState {
     /// オーバーレイを表示したときに置いた位置と大きさ
     pub placement: Mutex<Option<overlay::Placement>>,
     pub shortcuts: shortcuts::Shortcuts,
+    /// 閉じたときの入力中の状態。新しい順に、設定の件数まで持つ
+    pub input_history: input_history::InputHistory,
 }
 
 const SETTINGS_LABEL: &str = "settings";
@@ -115,6 +118,8 @@ fn main() {
             let saver = user_store::spawn(paths, user.clone());
             let settings = settings::Settings::load(data_dir.join("settings.json"));
             let shortcuts = shortcuts::Shortcuts::new(settings.get().shortcuts);
+            let input_history =
+                input_history::InputHistory::load(data_dir.join("input_history.json"), settings.get().input_history_size.0);
             app.manage(AppState {
                 engine: Engine::new(dict),
                 user,
@@ -124,6 +129,7 @@ fn main() {
                 settings,
                 placement: Mutex::new(None),
                 shortcuts,
+                input_history,
             });
 
             let theme = app.state::<AppState>().settings.get().theme;
@@ -280,6 +286,11 @@ fn main() {
             commands::center_overlay,
             commands::suggest,
             commands::read_clipboard,
+            commands::list_input_history,
+            commands::push_input_history,
+            commands::clear_input_history,
+            commands::get_input_history_size,
+            commands::set_input_history_size,
         ])
         .run(tauri::generate_context!())
         .expect("スズリを起動できません");

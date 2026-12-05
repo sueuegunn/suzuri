@@ -1,7 +1,7 @@
 // Rust 側のコマンドの呼び出し口
 
 import { invoke } from "@tauri-apps/api/core";
-import type { EngineSegment } from "./session";
+import type { EngineSegment, Session } from "./session";
 import type { Bindings } from "./shortcut";
 
 /** 画面の配色。system は OS の設定に合わせる */
@@ -53,6 +53,22 @@ export const engine = {
   /** クリップボードの文字。文字でなければ空 */
   readClipboard: () => invoke<string>("read_clipboard"),
 };
+
+/** 入力の履歴。閉じたときの入力中の状態を、新しい順に設定の件数まで Rust 側で保存する */
+export const inputHistory = {
+  /** 新しい順。中身はファイルから読んだものなので、使う前に sessionFrom で確かめる */
+  list: () => invoke<unknown[]>("list_input_history"),
+  /** 空の状態は足さない。同じ読みのものは古い方を除いて先頭に移す */
+  push: (entry: Session) => invoke<void>("push_input_history", { entry }),
+  /** すべて消す。オーバーレイに "input-history-cleared" イベントで知らせる */
+  clear: () => invoke<void>("clear_input_history"),
+  getSize: () => invoke<number>("get_input_history_size"),
+  /** 選べる件数は INPUT_HISTORY_SIZES */
+  setSize: (size: number) => invoke<void>("set_input_history_size", { size }),
+};
+
+/** 入力の履歴の保持件数として選べるもの。Rust 側の input_history::SIZES と合わせる */
+export const INPUT_HISTORY_SIZES = [0, 5, 10];
 
 export const settings = {
   get: () => invoke<Bindings>("get_shortcuts"),

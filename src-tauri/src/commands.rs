@@ -8,9 +8,9 @@ use suzuri_engine::{CommitSegment, Conversion, UserPos, UserWord};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-use crate::settings::{Appearance, Theme};
+use crate::settings::{Appearance, InputHistorySize, Theme};
 use crate::shortcuts::Bindings;
-use crate::{AppState, overlay, platform};
+use crate::{AppState, input_history, overlay, platform};
 
 /// フォーカスを呼び出し元に戻してから貼り付けのキーを送るまでの待ち時間。
 /// 戻りきる前に送ると、貼り付けが空振りするアプリがある
@@ -370,6 +370,42 @@ pub fn reset_window_geometry(state: State<'_, AppState>) -> Result<(), String> {
         f.window_positions.clear();
         f.window_size = None;
     })
+}
+
+/// 入力の履歴（新しい順）。中身は画面側の入力中の状態
+#[tauri::command]
+pub fn list_input_history(state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    state.input_history.list()
+}
+
+/// 閉じたときの入力中の状態を履歴に足す。空なら足さない。保存は別のスレッドで行う
+#[tauri::command]
+pub fn push_input_history(state: State<'_, AppState>, entry: serde_json::Value) {
+    let size = state.settings.get().input_history_size.0;
+    state.input_history.push(entry, size);
+}
+
+/// 入力の履歴をすべて消す。オーバーレイが覚えている前回も忘れさせる
+#[tauri::command]
+pub fn clear_input_history(app: AppHandle, state: State<'_, AppState>) {
+    state.input_history.clear();
+    let _ = app.emit("input-history-cleared", ());
+}
+
+#[tauri::command]
+pub fn get_input_history_size(state: State<'_, AppState>) -> usize {
+    state.settings.get().input_history_size.0
+}
+
+/// 入力の履歴の保持件数を変える。減らしたら超える分を捨てる
+#[tauri::command]
+pub fn set_input_history_size(state: State<'_, AppState>, size: usize) -> Result<(), String> {
+    if !input_history::SIZES.contains(&size) {
+        return Err(format!("{size} 件は選べません"));
+    }
+    state.settings.update(|f| f.input_history_size = InputHistorySize(size))?;
+    state.input_history.resize(size);
+    Ok(())
 }
 
 /// クリップボードの文字（オーバーレイに貼り付けるとき）。文字でなければ空

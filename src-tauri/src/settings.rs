@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::input_history;
 use crate::shortcuts::Bindings;
 
 /// オーバーレイを呼び出したときの入力モード。トレイメニューの「起動時の入力モード」で選ぶ
@@ -95,6 +96,24 @@ pub struct WindowSize {
     pub height: f64,
 }
 
+/// 入力の履歴を何件持つか（`input_history::SIZES` のどれか）。項目のない古い設定では既定の件数にする
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct InputHistorySize(pub usize);
+
+impl Default for InputHistorySize {
+    fn default() -> Self {
+        InputHistorySize(input_history::DEFAULT_SIZE)
+    }
+}
+
+impl InputHistorySize {
+    /// 選べる件数でなければ既定に戻す
+    pub fn valid(self) -> Self {
+        if input_history::SIZES.contains(&self.0) { self } else { Self::default() }
+    }
+}
+
 /// 項目が欠けていても既定値で補い、古い設定ファイルも読めるようにする
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -112,6 +131,7 @@ pub struct SettingsFile {
     /// 貼り付けモードで貼り付けたあとも、確定した文をクリップボードに残すか。
     /// 残さないときは、貼り付けのためにいったん入れ、貼り付けたら元の中身に戻す
     pub keep_pasted_in_clipboard: bool,
+    pub input_history_size: InputHistorySize,
 }
 
 impl SettingsFile {
@@ -152,6 +172,7 @@ impl Settings {
             file.shortcuts = Bindings::default();
         }
         file.appearance = file.appearance.clamped();
+        file.input_history_size = file.input_history_size.valid();
         Settings {
             path,
             file: Mutex::new(file),
@@ -198,6 +219,13 @@ mod tests {
         assert!(file.appearance == Appearance::default());
         // 項目がない古い設定では、貼り付けたあとクリップボードに残さない
         assert!(!file.keep_pasted_in_clipboard);
+        // 項目がない古い設定では、入力の履歴を既定の件数だけ持つ
+        assert_eq!(file.input_history_size.0, input_history::DEFAULT_SIZE);
+        // 選べない件数は既定に戻す
+        let file: SettingsFile = serde_json::from_str(r#"{"inputHistorySize":7}"#).unwrap();
+        assert_eq!(file.input_history_size.valid().0, input_history::DEFAULT_SIZE);
+        let file: SettingsFile = serde_json::from_str(r#"{"inputHistorySize":0}"#).unwrap();
+        assert_eq!(file.input_history_size.valid().0, 0);
     }
 
     #[test]
