@@ -153,6 +153,8 @@ export default function App() {
     suggestionRef.current = sg;
     setSuggestionState(sg);
   };
+  /** Esc で続き（サジェスト）を消したときの読み。読みが変わるまで、探し直しても出さない */
+  const dismissedKanaRef = useRef<string | null>(null);
   /** 上の掴みどころ・入力モードの切り替えのどれにマウスが乗っているか。乗っている間は、左下の案内をその使い方に替える */
   const [topHover, setTopHover] = useState<"grabber" | "input" | null>(null);
   /** 呼び出すたびに、呼び出し元の IME に合わせて決め直す */
@@ -494,6 +496,15 @@ export default function App() {
    * 出ている続き（サジェスト）を採る。読みの末尾に続きのかなを足し、一致した部分から末尾までを1文節にして
    * 続きの語の表記を選ぶ。続きが出ていなければ何もしない
    */
+  /** 出ている続き（サジェスト）を消し、消したかを返す。読みが変わるまでは同じ読みで探し直しても出さない */
+  const dismissSuggestion = () => {
+    const s = sessionRef.current;
+    if (!visibleSuggestion(s, suggestionRef.current)) return false;
+    dismissedKanaRef.current = s.kana;
+    setSuggestion(null);
+    return true;
+  };
+
   const acceptSuggestion = () => {
     const s = sessionRef.current;
     const sg = visibleSuggestion(s, suggestionRef.current);
@@ -851,7 +862,7 @@ export default function App() {
     engine
       .suggest(kana, starts)
       .then((sg) => {
-        if (sessionRef.current.kana === kana) setSuggestion(sg && { ...sg, kana });
+        if (sessionRef.current.kana === kana && dismissedKanaRef.current !== kana) setSuggestion(sg && { ...sg, kana });
       })
       .catch(() => setSuggestion(null));
   }, [session.kana, session.caret, session.pending, session.segments?.map((seg) => seg.end).join()]);
@@ -881,6 +892,7 @@ export default function App() {
     toggleMode,
     setInputMode,
     acceptSuggestion,
+    dismissSuggestion,
   });
   handlers.current = {
     type,
@@ -898,6 +910,7 @@ export default function App() {
     toggleMode,
     setInputMode,
     acceptSuggestion,
+    dismissSuggestion,
   };
 
   useEffect(() => {
@@ -957,7 +970,8 @@ export default function App() {
       }
       switch (e.key) {
         case "Escape":
-          h.cancel(true);
+          // 続き（サジェスト）が出ていれば先にそれを消し、出ていなければ閉じる
+          if (!h.dismissSuggestion()) h.cancel(true);
           break;
         case "Enter":
           // Shift+Enter は改行を入れる。Enter だけなら確定する
