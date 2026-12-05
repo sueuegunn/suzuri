@@ -12,7 +12,7 @@ use serde_json::Value;
 
 /// 設定で選べる保持件数。0 なら何も保存しない
 pub const SIZES: [usize; 3] = [0, 5, 10];
-pub const DEFAULT_SIZE: usize = 10;
+pub const DEFAULT_SIZE: usize = 5;
 
 /// 新しい順の履歴。`size` 件まで持つ
 #[derive(Default)]
