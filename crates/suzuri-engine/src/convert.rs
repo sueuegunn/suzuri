@@ -246,12 +246,12 @@ impl Engine {
                 cost: UNKNOWN_COST,
                 source: Source::Plain,
             });
-            // 英数字の並び（「UI」「MP3」「3.14」）は辞書にないので、まとめて1語にする
+            // 半角の英数字と記号の並び（「UI」「MP3」「3.14」「foo_bar」）は辞書にないので、まとめて1語にする
             let in_run = |i: usize| in_ascii_run(&chars, i);
             if in_run(start) && (start == 0 || !in_run(start - 1)) {
                 let end = (start..n).find(|&i| !in_run(i)).unwrap_or(n);
-                // 数字だけなら数の品詞にし、後ろの助数詞（「1000円」）と1文節にまとまるようにする
-                let (id, cost) = if chars[start..end].iter().all(|c| !c.is_ascii_alphabetic()) {
+                // 数なら数の品詞にし、後ろの助数詞（「1000円」）と1文節にまとまるようにする
+                let (id, cost) = if is_number(&chars[start..end]) {
                     (self.number_id, NUMBER_COST)
                 } else {
                     (unknown, UNKNOWN_COST)
@@ -659,14 +659,18 @@ struct Analysis {
     content_pos: usize,
 }
 
-/// 1語にまとめる英数字の並びに入る文字か。数字に挟まれた「.」「,」も含める（「3.14」「1,000」）
+/// 1語にまとめる並びに入る文字か。半角の英数字と記号（空白を除く）は、文節で区切らずにまとめる
+/// （「UI」「3.14」「foo_bar」「user@example.com」）
 fn in_ascii_run(chars: &[char], i: usize) -> bool {
-    let c = chars[i];
-    if c.is_ascii_alphanumeric() {
-        return true;
-    }
-    let digit = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|c| c.is_ascii_digit());
-    (c == '.' || c == ',') && digit(i.checked_sub(1)) && digit(Some(i + 1))
+    chars[i].is_ascii_graphic()
+}
+
+/// 数として扱う並びか。数字と、数字に挟まれた「.」「,」だけからなる（「1000」「3.14」「1,000」）
+fn is_number(run: &[char]) -> bool {
+    run.iter().enumerate().all(|(i, &c)| {
+        let digit = |j: Option<usize>| j.and_then(|j| run.get(j)).is_some_and(|c| c.is_ascii_digit());
+        c.is_ascii_digit() || ((c == '.' || c == ',') && digit(i.checked_sub(1)) && digit(Some(i + 1)))
+    })
 }
 
 /// 文節の候補を作る途中の経路
@@ -965,6 +969,29 @@ mod tests {
         // 小文字で打ったときも、大文字をホイールで選べる
         let c = e.convert("npmを", &UserData::default());
         assert_eq!(&c.segments[0].candidates[..4], ["npmを", "NPMを", "Npmを", "ｎｐｍを"]);
+    }
+
+    #[test]
+    fn keeps_ascii_symbols_in_one_word() {
+        let e = engine();
+        for text in ["foo_bar", "user@example.com", "v1.2-beta", "https://example.com/a?b=c"] {
+            let c = e.convert(text, &UserData::default());
+            assert_eq!(c.segments.len(), 1, "{text}");
+            assert_eq!(c.segments[0].candidates[0], text);
+        }
+        // 記号だけを全角にした候補（「foo－bar」）は出さず、全体を全角にしたものを出す
+        let c = e.convert("foo-bar", &UserData::default());
+        assert_eq!(c.segments[0].candidates, ["foo-bar", "FOO-BAR", "Foo-Bar", "ｆｏｏ－ｂａｒ"]);
+        // 後ろのかなとは今までどおり1文節にまとまる
+        let c = e.convert("foo_barを", &UserData::default());
+        assert_eq!(view(&c)[0].2, "foo_barを");
+        // 空白では区切る
+        let c = e.convert("a-b c", &UserData::default());
+        let readings: Vec<&str> = c.segments.iter().map(|s| s.reading.as_str()).collect();
+        assert_eq!(readings, ["a-b", " ", "c"]);
+        // 数字と記号の並びのうち、数でないもの（「10:30」）は数の品詞にしない。数は今までどおり
+        let c = e.convert("10:30", &UserData::default());
+        assert_eq!(c.segments.len(), 1);
     }
 
     #[test]

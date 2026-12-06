@@ -48,10 +48,22 @@ pub fn ascii_variants(text: &str) -> Vec<String> {
 
 /// 記号の書き分けの候補。ローマ字入力で日本語の記号になるものは元の半角と全角を、
 /// そのほかの記号は半角と全角を入れ替えたものを返す。記号を含まなければ空。
-/// 「ー」は語の中（「ラーメン」）にも現れるので、記号だけの文節のときに限って書き換える
+/// 「ー」は語の中（「ラーメン」）にも現れるので、記号だけの文節のときに限って書き換える。
+/// 半角の英数字を含むとき（「foo-bar」）は、半角の記号だけを全角にした候補（「foo－bar」）は出さない。
+/// 全体を全角にしたものは英字の書き分け（`ascii_variants`）で出る
 pub fn symbol_variants(text: &str) -> Vec<String> {
     let only_symbols = text.chars().all(|c| !alternatives(c, true).is_empty());
-    let alts: Vec<(char, Vec<String>)> = text.chars().map(|c| (c, alternatives(c, only_symbols))).collect();
+    let with_alnum = text.chars().any(|c| c.is_ascii_alphanumeric());
+    let alts: Vec<(char, Vec<String>)> = text
+        .chars()
+        .map(|c| {
+            if with_alnum && c.is_ascii_graphic() {
+                (c, Vec::new())
+            } else {
+                (c, alternatives(c, only_symbols))
+            }
+        })
+        .collect();
     let count = alts.iter().map(|(_, a)| a.len()).max().unwrap_or(0);
     (0..count)
         .map(|k| {
@@ -110,6 +122,10 @@ mod tests {
         assert_eq!(symbol_variants("。"), [".", "．"]);
         assert_eq!(symbol_variants("ー"), ["-", "－"]);
         assert_eq!(symbol_variants("@を"), ["＠を"]);
+        assert_eq!(symbol_variants("!?"), ["！？"]);
+        // 英数字と混ざった半角の記号は書き換えない。日本語の記号は書き換える
+        assert!(symbol_variants("foo-bar").is_empty());
+        assert_eq!(symbol_variants("abc。"), ["abc.", "abc．"]);
         assert_eq!(symbol_variants("（"), ["("]);
         assert_eq!(symbol_variants(" "), ["　"]);
         // 語の中の長音は書き換えない
