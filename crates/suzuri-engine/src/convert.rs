@@ -192,8 +192,10 @@ impl Engine {
         // スペースと句読点は前後の語と切り離し、それだけで1文節にする。
         // 句読点の後ろが次の語とつながる（「？そうなんです」）と、句読点で区切られた文どうしが
         // 打つそばからの区切り直しで影響し合うため（画面は句読点の直後の区切りを越えて区切り直さない）
-        for (i, c) in reading.chars().enumerate() {
-            if c.is_whitespace() || SENTENCE_BREAKS.contains(&c) {
+        // 半角の英数字と記号に挟まれたスペース（「Hello World」）は1語の中なので切らない
+        let chars: Vec<char> = reading.chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            if (c.is_whitespace() && !in_ascii_run(&chars, i)) || SENTENCE_BREAKS.contains(&c) {
                 cuts.extend([i, i + 1].into_iter().filter(|&p| 0 < p && p < n && inside(p)));
             }
         }
@@ -659,10 +661,15 @@ struct Analysis {
     content_pos: usize,
 }
 
-/// 1語にまとめる並びに入る文字か。半角の英数字と記号（空白を除く）は、文節で区切らずにまとめる
-/// （「UI」「3.14」「foo_bar」「user@example.com」）
+/// 1語にまとめる並びに入る文字か。半角の英数字と記号は、文節で区切らずにまとめる
+/// （「UI」「3.14」「foo_bar」「user@example.com」）。半角の空白は、両側が半角の英数字か記号のときだけ入れる
+/// （「Hello World」は1語、「これは pen です」の空白は語に含めない）
 fn in_ascii_run(chars: &[char], i: usize) -> bool {
-    chars[i].is_ascii_graphic()
+    if chars[i] != ' ' {
+        return chars[i].is_ascii_graphic();
+    }
+    let graphic = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_graphic());
+    graphic(chars[..i].iter().rev().find(|&&c| c != ' ')) && graphic(chars[i..].iter().find(|&&c| c != ' '))
 }
 
 /// 数として扱う並びか。数字と、数字に挟まれた「.」「,」だけからなる（「1000」「3.14」「1,000」）
@@ -985,10 +992,13 @@ mod tests {
         // 後ろのかなとは今までどおり1文節にまとまる
         let c = e.convert("foo_barを", &UserData::default());
         assert_eq!(view(&c)[0].2, "foo_barを");
-        // 空白では区切る
-        let c = e.convert("a-b c", &UserData::default());
+        // 英数字と記号に挟まれた空白は並びに含める。両端の空白は含めない
+        let c = e.convert("a-b  c", &UserData::default());
+        assert_eq!(c.segments.len(), 1);
+        assert_eq!(c.segments[0].candidates[0], "a-b  c");
+        let c = e.convert(" pen ", &UserData::default());
         let readings: Vec<&str> = c.segments.iter().map(|s| s.reading.as_str()).collect();
-        assert_eq!(readings, ["a-b", " ", "c"]);
+        assert_eq!(readings, [" ", "pen", " "]);
         // 数字と記号の並びのうち、数でないもの（「10:30」）は数の品詞にしない。数は今までどおり
         let c = e.convert("10:30", &UserData::default());
         assert_eq!(c.segments.len(), 1);

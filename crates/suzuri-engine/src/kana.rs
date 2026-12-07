@@ -40,6 +40,7 @@ pub fn ascii_variants(text: &str) -> Vec<String> {
         .chars()
         .map(|c| match c {
             '!'..='~' => char::from_u32(c as u32 + 0xFEE0).unwrap_or(c),
+            ' ' => '　',
             _ => c,
         })
         .collect();
@@ -49,7 +50,7 @@ pub fn ascii_variants(text: &str) -> Vec<String> {
 /// 記号の書き分けの候補。ローマ字入力で日本語の記号になるものは元の半角と全角を、
 /// そのほかの記号は半角と全角を入れ替えたものを返す。記号を含まなければ空。
 /// 「ー」は語の中（「ラーメン」）にも現れるので、記号だけの文節のときに限って書き換える。
-/// 半角の英数字を含むとき（「foo-bar」）は、半角の記号だけを全角にした候補（「foo－bar」）は出さない。
+/// 半角の英数字を含むとき（「foo-bar」「foo bar」）は、半角の記号と空白だけを全角にした候補（「foo－bar」）は出さない。
 /// 全体を全角にしたものは英字の書き分け（`ascii_variants`）で出る
 pub fn symbol_variants(text: &str) -> Vec<String> {
     let only_symbols = text.chars().all(|c| !alternatives(c, true).is_empty());
@@ -57,7 +58,7 @@ pub fn symbol_variants(text: &str) -> Vec<String> {
     let alts: Vec<(char, Vec<String>)> = text
         .chars()
         .map(|c| {
-            if with_alnum && c.is_ascii_graphic() {
+            if with_alnum && (c.is_ascii_graphic() || c == ' ') {
                 (c, Vec::new())
             } else {
                 (c, alternatives(c, only_symbols))
@@ -115,6 +116,7 @@ mod tests {
         assert_eq!(ascii_variants("NPMを"), ["NPMを", "npmを", "Npmを", "ＮＰＭを"]);
         assert_eq!(ascii_variants("mp3"), ["MP3", "mp3", "Mp3", "ｍｐ３"]);
         assert!(ascii_variants("123").is_empty());
+        assert_eq!(ascii_variants("hello world")[2..], ["Hello World", "ｈｅｌｌｏ　ｗｏｒｌｄ"]);
     }
 
     #[test]
@@ -125,6 +127,7 @@ mod tests {
         assert_eq!(symbol_variants("!?"), ["！？"]);
         // 英数字と混ざった半角の記号は書き換えない。日本語の記号は書き換える
         assert!(symbol_variants("foo-bar").is_empty());
+        assert!(symbol_variants("foo bar").is_empty());
         assert_eq!(symbol_variants("abc。"), ["abc.", "abc．"]);
         assert_eq!(symbol_variants("（"), ["("]);
         assert_eq!(symbol_variants(" "), ["　"]);
