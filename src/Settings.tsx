@@ -59,7 +59,7 @@ export default function Settings() {
   const clearHistory = () =>
     inputHistory
       .clear()
-      .then(() => setMessage({ text: "入力の履歴を消しました", error: false }))
+      .then(() => setMessage({ text: "入力の履歴をリセットしました", error: false }))
       .catch((e) => setMessage({ text: String(e), error: true }));
 
   const changeKeepPasted = (keep: boolean) => {
@@ -161,7 +161,7 @@ export default function Settings() {
       <h1>入力の履歴</h1>
       <div className="settings-row">
         <span>保存する件数</span>
-        <div className="segmented">
+        <div className="segmented settings-control">
           {INPUT_HISTORY_SIZES.map((size) => (
             <button
               key={size}
@@ -169,7 +169,7 @@ export default function Settings() {
               disabled={historySize === null || recording !== null}
               onClick={() => changeHistorySize(size)}
             >
-              {size === 0 ? "保存しない" : `${size} 件`}
+              {`${size}件`}
             </button>
           ))}
         </div>
@@ -177,14 +177,14 @@ export default function Settings() {
       <div className="settings-row">
         <span>保存した入力と前回の状態</span>
         <button onClick={clearHistory} disabled={recording !== null}>
-          消す
+          リセット
         </button>
       </div>
       <h1>見た目</h1>
       {SLIDERS.map(({ key, title, min, max, step }) => (
         <div className="settings-row" key={key}>
           <span>{title}</span>
-          <span>
+          <span className="settings-control">
             <input
               type="range"
               min={min}
