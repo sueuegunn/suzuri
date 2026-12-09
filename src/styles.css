@@ -616,7 +616,9 @@ body.settings-body {
   background: var(--button-bg);
   border: 1px solid var(--divider);
   border-radius: 8px;
-  padding: 6px 12px;
+  padding: 3px 8px;
+  line-height: 16px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -961,7 +963,9 @@ body.settings-body {
   background: var(--button-bg);
   border: 1px solid var(--divider);
   border-radius: 8px;
-  padding: 6px 8px;
+  padding: 3px 6px;
+  line-height: 16px;
+  font-size: 13px;
   min-width: 0;
 }
 
@@ -1008,8 +1012,8 @@ body.settings-body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   color: var(--muted);
   background: none;
@@ -1032,7 +1036,7 @@ body.settings-body {
 
 .settings .user-word-search input {
   width: 200px;
-  height: 32px;
+  height: 24px;
   box-sizing: border-box;
   padding-right: 30px;
   animation: search-open 0.15s ease-out;
@@ -1047,7 +1051,7 @@ body.settings-body {
 
 @keyframes search-open {
   from {
-    width: 32px;
+    width: 24px;
   }
 }
 
@@ -1107,6 +1111,13 @@ body.settings-body {
 .user-word.editing input {
   width: 100%;
   box-sizing: border-box;
+}
+
+/* 品詞のプルダウン。品詞の名前（2文字）と開く矢印が収まる幅にする */
+.settings select.pos-select {
+  width: calc(2em + 40px);
+  box-sizing: border-box;
+  flex: none;
 }
 
 .user-word span {

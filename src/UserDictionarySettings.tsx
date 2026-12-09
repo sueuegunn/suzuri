@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { userDictionary, type UserPos, type UserWord } from "./engine";
 import { filterWords, sortWords, WORD_ORDERS, type WordOrder } from "./userWordList";
 
-/** 品詞の選択肢。並びは画面に出す順 */
+/** 品詞の名前。並びは画面に出す順 */
 const POS_OPTIONS: { value: UserPos; title: string }[] = [
   { value: "noun", title: "名詞" },
   { value: "person", title: "人名" },
@@ -11,14 +11,20 @@ const POS_OPTIONS: { value: UserPos; title: string }[] = [
   { value: "organization", title: "組織名" },
 ];
 
+/**
+ * 新しく選べる品詞。組織名は名詞と変換の違いがほとんどなく、迷わせるだけなので選ばせない。
+ * 前に組織名で登録した語は、一覧にそのまま出し、書き換えるときも組織名のまま残せるようにする
+ */
+const selectableOptions = (current: UserPos) => POS_OPTIONS.filter((o) => o.value !== "organization" || o.value === current);
+
 const posTitle = (pos: UserPos) => POS_OPTIONS.find((o) => o.value === pos)?.title ?? pos;
 
 const wordKey = (w: UserWord) => `${w.reading}	${w.surface}	${w.pos}`;
 
 function PosSelect({ value, onChange }: { value: UserPos; onChange: (pos: UserPos) => void }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value as UserPos)} aria-label="品詞">
-      {POS_OPTIONS.map((o) => (
+    <select className="pos-select" value={value} onChange={(e) => onChange(e.target.value as UserPos)} aria-label="品詞">
+      {selectableOptions(value).map((o) => (
         <option key={o.value} value={o.value}>
           {o.title}
         </option>
