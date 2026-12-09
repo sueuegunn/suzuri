@@ -43,6 +43,16 @@ jobs:
       # Mozc の辞書を取得してバイナリ辞書を作る。取得元のコミットとハッシュ値は suzuri-dictgen で固定している
       - run: cargo run -p suzuri-dictgen --release
 
+      # リリースノートの変更点は docs/release-notes/<タグ>.md に書く。ファイルがなければ失敗させ、書き忘れを防ぐ
+      - id: notes
+        shell: bash
+        run: |
+          {
+            echo 'body<<SUZURI_RELEASE_NOTES'
+            cat "docs/release-notes/${GITHUB_REF_NAME}.md"
+            echo 'SUZURI_RELEASE_NOTES'
+          } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -53,6 +63,8 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
           releaseBody: |
+            ${{ steps.notes.outputs.body }}
+
             ## インストール
 
             **Windows**: `Suzuri_*_x64-setup.exe` を開いてインストールしてください。
