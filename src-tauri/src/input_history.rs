@@ -3,12 +3,13 @@
 //! 保存は閉じたときに専用のスレッドで行い、変換の処理をファイル入出力で待たせない。
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Sender};
-use std::thread;
+use std::sync::mpsc::Sender;
 
 use serde_json::Value;
+
+use crate::file_writer;
 
 /// 設定で選べる保持件数。0 なら何も保存しない
 pub const SIZES: [usize; 3] = [0, 5, 10];
@@ -54,7 +55,7 @@ impl InputHistory {
         items.truncate(size);
         InputHistory {
             entries: Mutex::new(Entries { items }),
-            writer: spawn_writer(path),
+            writer: file_writer::spawn(path, "入力の履歴"),
         }
     }
 
@@ -91,37 +92,6 @@ impl InputHistory {
         let text = (!entries.items.is_empty()).then(|| serde_json::to_string(&entries.items).unwrap_or_default());
         let _ = self.writer.send(text);
     }
-}
-
-/// 書き出しのスレッド。溜まった依頼は最後のものだけ書く。None はファイルを消す
-fn spawn_writer(path: PathBuf) -> Sender<Option<String>> {
-    let (tx, rx) = mpsc::channel::<Option<String>>();
-    thread::spawn(move || {
-        while let Ok(first) = rx.recv() {
-            let last = rx.try_iter().last().unwrap_or(first);
-            let result = match last {
-                Some(text) => write(&path, &text),
-                None => match fs::remove_file(&path) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                    _ => Ok(()),
-                },
-            };
-            if let Err(e) = result {
-                eprintln!("入力の履歴を保存できません: {e}");
-            }
-        }
-    });
-    tx
-}
-
-/// 一時ファイルに書いてから置き換え、途中で落ちても元のファイルを壊さない
-fn write(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path)
 }
 
 #[cfg(test)]

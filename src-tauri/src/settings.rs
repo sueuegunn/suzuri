@@ -96,6 +96,18 @@ pub struct WindowSize {
     pub height: f64,
 }
 
+/// 打鍵の記録のキーボードの絵の並び。組み込みの並び（rowStaggered・columnStaggered・ortholinear）か、
+/// 登録したキーボードの id（`custom:` で始まる）
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct KeyboardLayout(pub String);
+
+impl Default for KeyboardLayout {
+    fn default() -> Self {
+        KeyboardLayout("rowStaggered".to_string())
+    }
+}
+
 /// 入力の履歴を何件持つか（`input_history::SIZES` のどれか）。項目のない古い設定では既定の件数にする
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -132,6 +144,11 @@ pub struct SettingsFile {
     /// 残さないときは、貼り付けのためにいったん入れ、貼り付けたら元の中身に戻す
     pub keep_pasted_in_clipboard: bool,
     pub input_history_size: InputHistorySize,
+    /// オーバーレイで押したキーの回数と、打ってすぐ打ち直した組を数えるか
+    pub collect_typing_stats: bool,
+    pub keyboard_layout: KeyboardLayout,
+    /// 登録したキーボード。中身（名前とキーの位置）はフロントエンドが作って読むので、ここでは確かめない
+    pub custom_keyboards: Vec<serde_json::Value>,
 }
 
 impl SettingsFile {
@@ -221,6 +238,13 @@ mod tests {
         assert!(!file.keep_pasted_in_clipboard);
         // 項目がない古い設定では、入力の履歴を既定の件数だけ持つ
         assert_eq!(file.input_history_size.0, input_history::DEFAULT_SIZE);
+        // 打鍵の記録は、選ぶまで集めない
+        assert!(!file.collect_typing_stats);
+        assert_eq!(file.keyboard_layout.0, "rowStaggered");
+        // 以前の、組み込みの並びだけだった値もそのまま読める
+        let file: SettingsFile = serde_json::from_str(r#"{"keyboardLayout":"ortholinear"}"#).unwrap();
+        assert_eq!(file.keyboard_layout.0, "ortholinear");
+        assert!(file.custom_keyboards.is_empty());
         // 選べない件数は既定に戻す
         let file: SettingsFile = serde_json::from_str(r#"{"inputHistorySize":7}"#).unwrap();
         assert_eq!(file.input_history_size.valid().0, input_history::DEFAULT_SIZE);

@@ -25,6 +25,9 @@
   color-scheme: light;
   /* 文節の区切りのピン。入力カーソルの青と見分けられ、暗い背景でも沈まないオレンジ */
   --pin: #e08300;
+  /* 打鍵の記録のキーボードの絵で、いちばん多く押したキーの色と、その上の文字の色。少ないキーはボタンの地の色に近づける */
+  --heat: #b45309;
+  --heat-ink: #ffffff;
   /* パネルの縁の線と、大きさを変える掴みどころの印。明るい背景では暗いグレー */
   --panel-border: #48484a;
   /* 英数字は読みやすい Verdana（Windows・macOS とも標準）。Verdana にない日本語は、
@@ -49,6 +52,8 @@
   --popover-border: rgba(255, 255, 255, 0.1);
   --shadow: rgba(0, 0, 0, 0.5);
   --pin: #ff9f0a;
+  --heat: #ff9f0a;
+  --heat-ink: #1c1c1e;
   /* 暗い背景では明るいグレー */
   --panel-border: #c7c7cc;
   --grabber: #636366;
@@ -664,6 +669,10 @@ body.settings-body {
 
 .settings .segmented button:last-child {
   border-radius: 0 8px 8px 0;
+}
+
+/* 隣どうしの縁を二重にしない */
+.settings .segmented button + button {
   border-left: none;
 }
 
@@ -693,6 +702,224 @@ body.settings-body {
 
 .settings-tabs button {
   min-width: 120px;
+}
+
+.settings-note {
+  margin: -4px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 打鍵の記録のタブ。打ち直しの表は残りの高さでスクロールする */
+.typing-stats {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.typing-stats .segmented button {
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+/* キーの並びのプルダウンと、登録・削除のボタン */
+.layout-picker {
+  display: flex;
+  gap: 6px;
+}
+
+.settings .layout-picker button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.settings .layout-picker button.selected {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.keyboard-register {
+  margin-bottom: 8px;
+  padding: 10px 12px 0;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+
+.keyboard-register input[type="file"] {
+  max-width: 220px;
+  font-size: 12px;
+}
+
+.keyboard-register .settings-actions {
+  margin-bottom: 10px;
+}
+
+.keyboard {
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.keyboard .key {
+  stroke: var(--divider);
+  stroke-width: 0.02;
+}
+
+.keyboard .key-label {
+  fill: var(--fg);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.keyboard .key-label.strong {
+  fill: var(--heat-ink);
+}
+
+/* 間違いの表示で、マウスを乗せて相手に線を引いているキー */
+.keyboard .key.focused {
+  stroke: var(--accent);
+  stroke-width: 0.07;
+}
+
+.keyboard .confusion-line {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  opacity: 0.3;
+  /* 線はマウスを受けず、奥のキーに乗せたこと・押したことにする */
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+/* キーに乗せたときの吹き出し。組の行は割合と回数の列を右寄せで揃える */
+.key-tooltip {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--popover);
+  border: 1px solid var(--popover-border);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px var(--shadow);
+  white-space: nowrap;
+}
+
+.key-tooltip-head {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.key-tooltip-note {
+  color: var(--muted);
+}
+
+.key-tooltip-rows {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  column-gap: 8px;
+  margin-top: 4px;
+}
+
+/* 行の要素をそのまま grid の升目に並べる */
+.key-tooltip-row {
+  display: contents;
+}
+
+.key-tooltip-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* マウスを乗せたキーの線 */
+.keyboard .confusion-line.strong {
+  opacity: 0.65;
+}
+
+.heat-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+  /* 右の説明を折り返さない */
+  white-space: nowrap;
+}
+
+/* 間違いの説明（2行）。打ちすぎ・打ち忘れでは中身なしで同じ高さを空ける */
+.view-note {
+  line-height: 1.5;
+  min-height: 3em;
+}
+
+/* よく押すキーの、絵にないキー。折り返した行も見出しの右に揃え、2行までに収める */
+.other-keys {
+  display: flex;
+  gap: 8px;
+}
+
+.other-keys-title {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.other-keys-list {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+/* キーと回数の途中では折り返さない */
+.other-key {
+  white-space: nowrap;
+}
+
+.heat-scale {
+  flex-shrink: 0;
+  width: 72px;
+  height: 8px;
+  border-radius: 4px;
+  border: 1px solid var(--divider);
+  background: linear-gradient(to right, var(--button-bg), var(--heat));
+}
+
+.correction-list {
+  flex: 1;
+  /* 回数を右端から離して読みやすくする。左右とも同じだけ詰め、矢印は真ん中のまま */
+  margin: 0 32px;
+  min-height: 80px;
+  overflow-y: auto;
+  border-top: 1px solid var(--divider);
+}
+
+.correction {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 40px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.correction-from,
+.correction-to {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.correction-from {
+  text-align: right;
+}
+
+.correction-arrow,
+.correction-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ユーザー辞書のタブ。一覧は残りの高さでスクロールする */

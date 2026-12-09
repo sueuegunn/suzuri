@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { EngineSegment, Session } from "./session";
 import type { Bindings } from "./shortcut";
+import type { TypingStats } from "./typingStats";
 
 /** 画面の配色。system は OS の設定に合わせる */
 export type Theme = "system" | "light" | "dark";
@@ -65,6 +66,24 @@ export const inputHistory = {
   getSize: () => invoke<number>("get_input_history_size"),
   /** 選べる件数は INPUT_HISTORY_SIZES */
   setSize: (size: number) => invoke<void>("set_input_history_size", { size }),
+};
+
+/** キーボードの絵の並び。組み込みの並び（BuiltinLayout）か、登録したキーボードの id（"custom:" で始まる） */
+export type KeyboardLayout = string;
+
+/** 打鍵の記録。押したキーの回数と、打ってすぐ打ち直した組の回数を Rust 側で保存する */
+export const typingStats = {
+  get: () => invoke<TypingStats>("get_typing_stats"),
+  /** オーバーレイを1回閉じた分を足す。集めない設定なら Rust 側で捨てる。足したら "typing-stats" イベントが来る */
+  add: (stats: TypingStats) => invoke<void>("add_typing_stats", { stats }),
+  clear: () => invoke<void>("clear_typing_stats"),
+  getCollect: () => invoke<boolean>("get_collect_typing_stats"),
+  setCollect: (collect: boolean) => invoke<void>("set_collect_typing_stats", { collect }),
+  getLayout: () => invoke<KeyboardLayout>("get_keyboard_layout"),
+  setLayout: (layout: KeyboardLayout) => invoke<void>("set_keyboard_layout", { layout }),
+  /** 登録したキーボード。中身はファイルから読んだものなので、使う前に customKeyboardFrom で確かめる */
+  getCustomKeyboards: () => invoke<unknown[]>("get_custom_keyboards"),
+  setCustomKeyboards: (keyboards: unknown[]) => invoke<void>("set_custom_keyboards", { keyboards }),
 };
 
 /** 入力の履歴の保持件数として選べるもの。Rust 側の input_history::SIZES と合わせる */

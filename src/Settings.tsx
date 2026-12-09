@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { INPUT_HISTORY_SIZES, inputHistory, settings, type Appearance } from "./engine";
 import { label, record, type Bindings } from "./shortcut";
+import TypingStatsSettings from "./TypingStatsSettings";
 import UserDictionarySettings from "./UserDictionarySettings";
 
 const MAC = /Mac/i.test(navigator.userAgent);
 
-type Tab = "general" | "dictionary";
+type Tab = "general" | "dictionary" | "typing";
 const TABS: { key: Tab; title: string }[] = [
   { key: "general", title: "一般" },
   { key: "dictionary", title: "ユーザー辞書" },
+  { key: "typing", title: "キー統計" },
 ];
 
 const ROWS: { kind: keyof Bindings; title: string }[] = [
@@ -228,7 +230,13 @@ export default function Settings() {
           </button>
         ))}
       </div>
-      {tab === "dictionary" ? <UserDictionarySettings /> : general}
+      {tab === "dictionary" ? (
+        <UserDictionarySettings />
+      ) : tab === "typing" ? (
+        <TypingStatsSettings disabled={recording !== null} />
+      ) : (
+        general
+      )}
     </div>
   );
 }

@@ -2,11 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod file_writer;
 mod input_history;
 mod overlay;
 mod platform;
 mod settings;
 mod shortcuts;
+mod typing_stats;
 mod user_store;
 
 use std::sync::{Arc, Mutex};
@@ -38,6 +40,8 @@ pub struct AppState {
     pub shortcuts: shortcuts::Shortcuts,
     /// 閉じたときの入力中の状態。新しい順に、設定の件数まで持つ
     pub input_history: input_history::InputHistory,
+    /// 打鍵の記録。設定で集めることにしたときだけ足す
+    pub typing_stats: typing_stats::TypingStats,
 }
 
 const SETTINGS_LABEL: &str = "settings";
@@ -118,6 +122,7 @@ fn main() {
             let saver = user_store::spawn(paths, user.clone());
             let settings = settings::Settings::load(data_dir.join("settings.json"));
             let shortcuts = shortcuts::Shortcuts::new(settings.get().shortcuts);
+            let typing_stats = typing_stats::TypingStats::load(data_dir.join("typing_stats.json"));
             let input_history =
                 input_history::InputHistory::load(data_dir.join("input_history.json"), settings.get().input_history_size.0);
             app.manage(AppState {
@@ -130,6 +135,7 @@ fn main() {
                 placement: Mutex::new(None),
                 shortcuts,
                 input_history,
+                typing_stats,
             });
 
             let theme = app.state::<AppState>().settings.get().theme;
@@ -291,6 +297,15 @@ fn main() {
             commands::clear_input_history,
             commands::get_input_history_size,
             commands::set_input_history_size,
+            commands::get_typing_stats,
+            commands::add_typing_stats,
+            commands::clear_typing_stats,
+            commands::get_collect_typing_stats,
+            commands::set_collect_typing_stats,
+            commands::get_keyboard_layout,
+            commands::set_keyboard_layout,
+            commands::get_custom_keyboards,
+            commands::set_custom_keyboards,
         ])
         .run(tauri::generate_context!())
         .expect("スズリを起動できません");

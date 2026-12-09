@@ -8,7 +8,8 @@ use suzuri_engine::{CommitSegment, Conversion, UserPos, UserWord};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-use crate::settings::{Appearance, InputHistorySize, Theme};
+use crate::settings::{Appearance, InputHistorySize, KeyboardLayout, Theme};
+use crate::typing_stats::Stats;
 use crate::shortcuts::Bindings;
 use crate::{AppState, input_history, overlay, platform};
 
@@ -406,6 +407,57 @@ pub fn set_input_history_size(state: State<'_, AppState>, size: usize) -> Result
     state.settings.update(|f| f.input_history_size = InputHistorySize(size))?;
     state.input_history.resize(size);
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_typing_stats(state: State<'_, AppState>) -> Stats {
+    state.typing_stats.get()
+}
+
+/// オーバーレイを1回閉じた分の打鍵の記録を足す。集めない設定なら捨てる。
+/// 足したら、開いている設定画面に "typing-stats" イベントで知らせる
+#[tauri::command]
+pub fn add_typing_stats(app: AppHandle, state: State<'_, AppState>, stats: Stats) {
+    if state.settings.get().collect_typing_stats && state.typing_stats.add(stats) {
+        let _ = app.emit("typing-stats", ());
+    }
+}
+
+#[tauri::command]
+pub fn clear_typing_stats(app: AppHandle, state: State<'_, AppState>) {
+    state.typing_stats.clear();
+    let _ = app.emit("typing-stats", ());
+}
+
+#[tauri::command]
+pub fn get_collect_typing_stats(state: State<'_, AppState>) -> bool {
+    state.settings.get().collect_typing_stats
+}
+
+#[tauri::command]
+pub fn set_collect_typing_stats(state: State<'_, AppState>, collect: bool) -> Result<(), String> {
+    state.settings.update(|f| f.collect_typing_stats = collect)
+}
+
+#[tauri::command]
+pub fn get_keyboard_layout(state: State<'_, AppState>) -> KeyboardLayout {
+    state.settings.get().keyboard_layout
+}
+
+#[tauri::command]
+pub fn set_keyboard_layout(state: State<'_, AppState>, layout: KeyboardLayout) -> Result<(), String> {
+    state.settings.update(|f| f.keyboard_layout = layout)
+}
+
+#[tauri::command]
+pub fn get_custom_keyboards(state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    state.settings.get().custom_keyboards
+}
+
+/// 登録したキーボードをまるごと置き換える
+#[tauri::command]
+pub fn set_custom_keyboards(state: State<'_, AppState>, keyboards: Vec<serde_json::Value>) -> Result<(), String> {
+    state.settings.update(|f| f.custom_keyboards = keyboards)
 }
 
 /// クリップボードの文字（オーバーレイに貼り付けるとき）。文字でなければ空

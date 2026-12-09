@@ -7,6 +7,7 @@ import {
   engine,
   inputHistory,
   settings,
+  typingStats,
   userDictionary,
   type Appearance,
   type Suggestion,
@@ -14,6 +15,7 @@ import {
 } from "./engine";
 import { applyFunctionKey, isFunctionKey, type FunctionKey } from "./kana";
 import { flush } from "./romaji";
+import { CorrectionTracker, type KeyKind, type Left } from "./typingStats";
 import {
   addRomaji,
   boundariesOf,
@@ -131,6 +133,9 @@ export default function App() {
    * ↑↓で履歴をたどっている間の、たどっている一覧と今の位置、出した状態。
    * 出した状態から何か変えたら（打つ・ピンや候補を変える・入力カーソルを動かす）、↑↓は入力カーソルの移動に戻る
    */
+  /** 打鍵の記録。閉じるまでメモリ上で数え、閉じたときに Rust 側へ渡す（集めない設定なら Rust 側で捨てる） */
+  const keyCountsRef = useRef(new Map<string, number>());
+  const correctionsRef = useRef(new CorrectionTracker());
   const browseRef = useRef<{ list: Session[]; index: number; shown: Session } | null>(null);
   const requestRef = useRef(0);
   /** 閉じてから次に呼び出されるまでの間か */
@@ -254,6 +259,12 @@ export default function App() {
     closedRef.current = true;
     browseRef.current = null;
     const last = settle(sessionRef.current);
+    const keys = Object.fromEntries(keyCountsRef.current);
+    const corrections = correctionsRef.current.take();
+    keyCountsRef.current.clear();
+    if (Object.keys(keys).length > 0 || corrections.length > 0) {
+      typingStats.add({ keys, corrections }).catch((e) => console.error(e));
+    }
     // 何も打たずに閉じたときは、前回を空で上書きしない
     if (last.kana !== "") {
       previousRef.current = last;
@@ -1017,7 +1028,24 @@ export default function App() {
     const unlistenClose = listen("close-requested", () => handlers.current.cancel(true));
     // macOS の英数・かなキーは入力メソッドが先に取ってしまうので、Rust 側で受け取ってイベントで届く
     const unlistenLang = listen<InputMode>("lang-key", (e) => handlers.current.setInputMode(e.payload));
+    // 打鍵の記録のために、キーの処理の前後で入力カーソルより左の読みを比べる
     const onKey = (e: KeyboardEvent) => {
+      // 閉じてから次に呼び出されるまでの打鍵は数えない
+      if (closedRef.current) {
+        handleKey(e);
+        return;
+      }
+      if (!e.repeat && e.code) {
+        const counts = keyCountsRef.current;
+        counts.set(e.code, (counts.get(e.code) ?? 0) + 1);
+      }
+      const before = leftOf(sessionRef.current);
+      handleKey(e);
+      // 修飾キーだけを押したとき（大文字を打つための Shift など）は、打ち直しの追跡を切らない
+      if (MODIFIER_KEYS.has(e.key)) return;
+      correctionsRef.current.observe(keyKind(e), before, leftOf(sessionRef.current), e.key, inputModeRef.current);
+    };
+    const handleKey = (e: KeyboardEvent) => {
       // 英数・かなのキー。名前が付かず、物理的な位置（Lang2・Lang1）でしか見分けられないことがある
       const lang = langMode(e);
       if (lang) {
@@ -1122,6 +1150,11 @@ export default function App() {
         .catch(() => handlers.current.cancel(false));
     };
     const noMenu = (e: MouseEvent) => e.preventDefault();
+    // マウスでの操作（候補・ピン・入力カーソル）をはさんだら、打ち直しとして追わない
+    const onPointer = () => {
+      const left = leftOf(sessionRef.current);
+      correctionsRef.current.observe("other", left, left);
+    };
     // macOS では Cmd+V が「編集」メニューの「ペースト」に取られ、キーの処理に届かないことがある。
     // そのときは paste イベントで受ける（キーの処理で受けたときは既定の動きを止めているので、二重には入らない）
     const onPaste = (e: ClipboardEvent) => {
@@ -1142,6 +1175,7 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", onBlur);
     window.addEventListener("contextmenu", noMenu);
+    window.addEventListener("pointerdown", onPointer);
     window.addEventListener("paste", onPaste);
     return () => {
       unlisten.then((f) => f());
@@ -1151,6 +1185,7 @@ export default function App() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("contextmenu", noMenu);
+      window.removeEventListener("pointerdown", onPointer);
     window.removeEventListener("paste", onPaste);
     };
   }, []);
@@ -1491,6 +1526,21 @@ function keepInView(area: HTMLElement, el: HTMLElement) {
  * Lang2・Lang1 は Mac の英数・かなキーと、Windows で無変換・変換に IME オフ・オンを割り当てたとき
  * （VK_IME_OFF・VK_IME_ON。key は Unidentified で届く）。割り当てていない無変換・変換は名前で届く
  */
+/** 押しただけでは何も打たないキー */
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+
+/** 打鍵の記録での種類。修飾キーなしで1文字のキーは文字を打つ（Space も含む） */
+function keyKind(e: KeyboardEvent): KeyKind {
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return "other";
+  if (e.key === "Backspace") return "backspace";
+  return e.key.length === 1 ? "letter" : "other";
+}
+
+/** 入力カーソルより左の読みと、打ちかけのローマ字 */
+function leftOf(s: Session): Left {
+  return { text: Array.from(s.kana).slice(0, s.caret).join(""), pending: s.pending };
+}
+
 function langMode(e: KeyboardEvent): InputMode | null {
   if (e.code === "Lang2" || e.keyCode === 0x1a || e.key === "Eisu" || e.key === "NonConvert") return "alnum";
   if (e.code === "Lang1" || e.keyCode === 0x16 || e.key === "KanaMode" || e.key === "Convert") return "kana";
