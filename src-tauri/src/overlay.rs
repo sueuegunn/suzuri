@@ -46,15 +46,17 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     let Some(mode) = state.shortcuts.mode_of(shortcut) else {
         return;
     };
-    // オーバーレイが出ている間に押し直したときは、最初の戻り先を保つ
+    // オーバーレイが出ている間に押したときは何もしない。出し直すと打ちかけの入力が消え、
+    // 閉じていないので入力の履歴にも残らないため
     let visible = app
         .get_webview_window(LABEL)
         .is_some_and(|w| w.is_visible().unwrap_or(false));
-    if !visible {
-        let caller = platform::caller();
-        *state.caller.lock().unwrap() = caller;
-        *state.ime_japanese.lock().unwrap() = platform::ime_is_japanese(caller);
+    if visible {
+        return;
     }
+    let caller = platform::caller();
+    *state.caller.lock().unwrap() = caller;
+    *state.ime_japanese.lock().unwrap() = platform::ime_is_japanese(caller);
     show(app, mode);
 }
 
