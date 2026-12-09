@@ -182,18 +182,22 @@ impl Engine {
         let path = self.best_path(&lat, &is_fixed);
 
         // 自動で区切る範囲では、最良経路の品詞の並びから境界を足す
+        // 半角の英数字と記号の並びの中は区切らない。辞書に記号の語（「+」）があると、
+        // 最良経路が並び（「++」）を記号の語に分けることがあるため
+        let chars: Vec<char> = reading.chars().collect();
         let mut cuts = fixed;
         for w in path.windows(2) {
             let (a, b) = (&lat.nodes[w[0]], &lat.nodes[w[1]]);
-            if inside(b.start) && self.dict.is_boundary(a.rid, b.lid) {
+            let in_run = in_ascii_run(&chars, b.start - 1) && in_ascii_run(&chars, b.start);
+            if inside(b.start) && !in_run && self.dict.is_boundary(a.rid, b.lid) {
                 cuts.push(b.start);
             }
         }
         // スペースと句読点は前後の語と切り離し、それだけで1文節にする。
         // 句読点の後ろが次の語とつながる（「？そうなんです」）と、句読点で区切られた文どうしが
         // 打つそばからの区切り直しで影響し合うため（画面は句読点の直後の区切りを越えて区切り直さない）
-        // 半角の英数字と記号に挟まれたスペース（「Hello World」）は1語の中なので切らない
-        let chars: Vec<char> = reading.chars().collect();
+        // 半角の英数字と記号に挟まれたスペース（「Hello World」）と、その並びに続く末尾のスペース（「Hello 」）は
+        // 1語の中なので切らない
         for (i, &c) in chars.iter().enumerate() {
             if (c.is_whitespace() && !in_ascii_run(&chars, i)) || SENTENCE_BREAKS.contains(&c) {
                 cuts.extend([i, i + 1].into_iter().filter(|&p| 0 < p && p < n && inside(p)));
@@ -662,14 +666,17 @@ struct Analysis {
 }
 
 /// 1語にまとめる並びに入る文字か。半角の英数字と記号は、文節で区切らずにまとめる
-/// （「UI」「3.14」「foo_bar」「user@example.com」）。半角の空白は、両側が半角の英数字か記号のときだけ入れる
-/// （「Hello World」は1語、「これは pen です」の空白は語に含めない）
+/// （「UI」「3.14」「foo_bar」「user@example.com」）。半角の空白は、前が半角の英数字か記号で、
+/// 後ろも半角の英数字か記号、または入力の末尾のときに入れる（「Hello World」は1語。
+/// 「Hello 」と打った時点でも区切らず、続けて英字を打っても区切りが出たり消えたりしない。
+/// 「これは pen です」の空白は語に含めない）
 fn in_ascii_run(chars: &[char], i: usize) -> bool {
     if chars[i] != ' ' {
         return chars[i].is_ascii_graphic();
     }
     let graphic = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_graphic());
-    graphic(chars[..i].iter().rev().find(|&&c| c != ' ')) && graphic(chars[i..].iter().find(|&&c| c != ' '))
+    let next = chars[i..].iter().find(|&&c| c != ' ');
+    graphic(chars[..i].iter().rev().find(|&&c| c != ' ')) && (next.is_none() || graphic(next))
 }
 
 /// 数として扱う並びか。数字と、数字に挟まれた「.」「,」だけからなる（「1000」「3.14」「1,000」）
@@ -741,6 +748,8 @@ mod tests {
             ("わたる", VERB, 3000, "渡る"),
             ("わた", NOUN, 3500, "綿"),
             ("し", NOUN, 4000, "氏"),
+            // 記号の語。英数字と記号の並び（「++」）を分けないことを確かめる
+            ("+", NOUN, 500, "+"),
         ];
         for &(reading, id, cost, surface) in words {
             b.add_entry(RawEntry {
@@ -996,9 +1005,20 @@ mod tests {
         let c = e.convert("a-b  c", &UserData::default());
         assert_eq!(c.segments.len(), 1);
         assert_eq!(c.segments[0].candidates[0], "a-b  c");
-        let c = e.convert(" pen ", &UserData::default());
-        let readings: Vec<&str> = c.segments.iter().map(|s| s.reading.as_str()).collect();
-        assert_eq!(readings, [" ", "pen", " "]);
+        let readings = |text: &str| -> Vec<String> {
+            let c = e.convert(text, &UserData::default());
+            c.segments.iter().map(|s| s.reading.clone()).collect()
+        };
+        assert_eq!(readings(" pen を"), [" ", "pen", " ", "を"]);
+        // 並びに続く末尾の空白は、続けて英数字を打つまでの間も並びに含める（区切りが出たり消えたりしない）
+        assert_eq!(readings("Hello "), ["Hello "]);
+        assert_eq!(readings("Hello  "), ["Hello  "]);
+        let r = readings("これは pen ");
+        assert_eq!(r[r.len() - 2..], [" ", "pen "]);
+        // 辞書に記号の語があっても、記号の並びは分けない
+        for text in ["++", "C++", "a++b", "x += 1"] {
+            assert_eq!(readings(text), [text], "{text}");
+        }
         // 数字と記号の並びのうち、数でないもの（「10:30」）は数の品詞にしない。数は今までどおり
         let c = e.convert("10:30", &UserData::default());
         assert_eq!(c.segments.len(), 1);

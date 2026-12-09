@@ -38,6 +38,10 @@ const SENTENCES: &[&str] = &[
     "https://example.com/foo_bar?q=1をひらいてuser@example.comにおくる",
     // 英数字に挟まれた半角の空白も並びに入る。両端の空白はそれだけで1文節
     "これは hello world です",
+    // 記号の並びは辞書に記号の語があっても分けない。並びに続く末尾の空白も並びに入る
+    "C++とx += 1をかく",
+    "++と->をかく",
+    "これは hello ",
 ];
 
 fn main() {
