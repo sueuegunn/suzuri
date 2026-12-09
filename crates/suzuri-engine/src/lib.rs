@@ -13,7 +13,7 @@ pub mod user_dict;
 
 pub use convert::{CommitSegment, Conversion, Engine, Segment};
 pub use history::{Committed, HistoryError, UserHistory};
-pub use user_dict::{UserDictError, UserDictionary, UserPos, UserWord};
+pub use user_dict::{UserDictError, UserDictionary, UserPos, UserWord, WordTimes};
 
 /// ユーザーごとのデータ。変換のたびにエンジンへ渡す
 #[derive(Default)]

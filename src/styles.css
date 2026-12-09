@@ -969,6 +969,124 @@ body.settings-body {
   flex: 1;
 }
 
+/* 読みはプレースホルダーが長いので、表記より少し広くして見切れないようにする */
+.user-word-form input.user-word-reading-input {
+  flex: 1.7;
+}
+
+/* ユーザー辞書一覧の見出しの行。右端に検索と並び順のアイコンを置く */
+.user-word-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.user-word-list-header h1 {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.user-word-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.settings .icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border-color: transparent;
+}
+
+.settings .icon-button:hover,
+.settings .icon-button.open {
+  color: var(--fg);
+  background: var(--button-bg);
+  border-color: var(--divider);
+}
+
+/* 開いた検索窓。虫眼鏡を右端に重ねる */
+.user-word-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.settings .user-word-search input {
+  width: 200px;
+  height: 32px;
+  box-sizing: border-box;
+  padding-right: 30px;
+  animation: search-open 0.15s ease-out;
+}
+
+.user-word-search .icon {
+  position: absolute;
+  right: 9px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+@keyframes search-open {
+  from {
+    width: 32px;
+  }
+}
+
+.user-word-sort {
+  position: relative;
+}
+
+/* 並び順のメニュー。アイコンの右端にそろえて下に開く */
+.sort-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--popover);
+  border: 1px solid var(--popover-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px var(--shadow);
+}
+
+.settings .sort-menu button {
+  text-align: left;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  border-radius: 6px;
+}
+
+.settings .sort-menu button:hover {
+  background: var(--button-bg);
+}
+
+.settings .sort-menu button.selected {
+  color: var(--accent);
+}
+
 .user-word-list {
   flex: 1;
   min-height: 0;

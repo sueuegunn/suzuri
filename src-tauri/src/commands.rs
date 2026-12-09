@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use suzuri_engine::{CommitSegment, Conversion, UserPos, UserWord};
+use suzuri_engine::{CommitSegment, Conversion, UserPos, UserWord, WordTimes};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
@@ -214,20 +214,32 @@ pub struct UserWordDto {
     surface: String,
     /// "noun"・"person"・"place"・"organization"
     pos: String,
+    /// 作成日時と最終編集日時（1970年からのミリ秒）。画面の並べ替えに使う。画面から送るときは要らない
+    #[serde(default)]
+    created: u64,
+    #[serde(default)]
+    updated: u64,
 }
 
-impl From<&UserWord> for UserWordDto {
-    fn from(w: &UserWord) -> Self {
+impl UserWordDto {
+    fn new(w: &UserWord, times: WordTimes) -> Self {
         UserWordDto {
             reading: w.reading.clone(),
             surface: w.surface.clone(),
             pos: w.pos.name().to_owned(),
+            created: times.created,
+            updated: times.updated,
         }
     }
 }
 
 fn user_words(dictionary: &suzuri_engine::UserDictionary) -> Vec<UserWordDto> {
-    dictionary.words().iter().map(UserWordDto::from).collect()
+    dictionary
+        .words()
+        .iter()
+        .zip(dictionary.times())
+        .map(|(w, &t)| UserWordDto::new(w, t))
+        .collect()
 }
 
 fn parse_pos(pos: &str) -> Result<UserPos, String> {
@@ -267,7 +279,9 @@ pub fn register_segment(app: AppHandle, state: State<'_, AppState>, reading: Str
     state.saver.request_dictionary();
     // 開いている設定画面の一覧を読み直させる
     let _ = app.emit("user-dictionary", ());
-    Ok(UserWordDto::from(&word))
+    // 登録した語は一覧の末尾にある
+    let times = user.dictionary.times().last().copied().unwrap_or_default();
+    Ok(UserWordDto::new(&word, times))
 }
 
 /// 登録した語 `old` を `word` に書き換え、書き換えたあとの一覧を返す。正しくなければ、画面に出す理由を返す

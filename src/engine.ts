@@ -17,7 +17,8 @@ export type Committed = { reading: string; surface: string; wasFirst: boolean; m
 /** ユーザー辞書の品詞。名前は Rust 側の UserPos と合わせる */
 export type UserPos = "noun" | "person" | "place" | "organization";
 
-export type UserWord = { reading: string; surface: string; pos: UserPos };
+/** created と updated は作成日時と最終編集日時（1970年からのミリ秒）。Rust から受け取るときだけ入っている */
+export type UserWord = { reading: string; surface: string; pos: UserPos; created?: number; updated?: number };
 
 /** 打っている語の続きの候補。読みの末尾の matched 文字が、語の読み reading の先頭と一致した */
 export type Suggestion = { matched: number; reading: string; surface: string };
