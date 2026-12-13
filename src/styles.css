@@ -610,6 +610,30 @@ body.settings-body {
   margin-bottom: 12px;
 }
 
+/* 「一般」のタブ。見出しは下より上を広く空け、項目は字下げして、まとまりを見分けやすくする */
+.settings-general {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.settings-general h1 {
+  margin: 8px 0;
+}
+
+.settings-general h1:first-child {
+  margin-top: 0;
+}
+
+.settings-general .settings-row {
+  padding-left: 16px;
+}
+
+/* どの項目の知らせもここに出す。出ても項目が動かないよう、ウィンドウの下端に置く */
+.settings-general .settings-message {
+  margin: auto 0 0;
+}
+
 .settings button {
   font: inherit;
   color: var(--fg);

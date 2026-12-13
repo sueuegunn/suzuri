@@ -124,7 +124,7 @@ export default function Settings() {
   }, []);
 
   const general = (
-    <>
+    <div className="settings-general">
       <h1>ショートカット</h1>
       <div className="settings-row">
         <span>新しく入力する</span>
@@ -140,7 +140,6 @@ export default function Settings() {
           </button>
         </div>
       </div>
-      <p className={"settings-message" + (message?.error ? " error" : "")}>{message?.text ?? ""}</p>
       <h1>貼り付けモード</h1>
       <label className="settings-row">
         <span>クリップボードにも残す</span>
@@ -205,7 +204,8 @@ export default function Settings() {
           元に戻す
         </button>
       </div>
-    </>
+      <p className={"settings-message" + (message?.error ? " error" : "")}>{message?.text ?? ""}</p>
+    </div>
   );
 
   return (
