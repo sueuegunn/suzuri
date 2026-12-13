@@ -14,16 +14,12 @@ mod user_store;
 use std::sync::{Arc, Mutex};
 
 use suzuri_engine::dict::Dictionary;
-use suzuri_engine::history::UserHistory;
-use suzuri_engine::context::ContextHistory;
-use suzuri_engine::learned::LearnedWords;
 use suzuri_engine::{Engine, UserData};
-use settings::{StartInputMode, Theme};
 use tauri::{Emitter, Manager};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
+use tauri::menu::{Menu, MenuItem};
 use tauri::path::BaseDirectory;
 use tauri::tray::TrayIconBuilder;
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::MacosLauncher;
 
 pub struct AppState {
     pub engine: Engine,
@@ -45,27 +41,6 @@ pub struct AppState {
 }
 
 const SETTINGS_LABEL: &str = "settings";
-const THEME_MENU_PREFIX: &str = "theme_";
-const INPUT_MENU_PREFIX: &str = "input_";
-
-fn input_menu_id(mode: StartInputMode) -> String {
-    let name = match mode {
-        StartInputMode::MatchIme => "match_ime",
-        StartInputMode::Kana => "kana",
-        StartInputMode::Alnum => "alnum",
-    };
-    format!("{INPUT_MENU_PREFIX}{name}")
-}
-
-fn theme_menu_id(theme: Theme) -> String {
-    let name = match theme {
-        Theme::System => "system",
-        Theme::Light => "light",
-        Theme::Dark => "dark",
-    };
-    format!("{THEME_MENU_PREFIX}{name}")
-}
-
 /// 設定ウィンドウを開く。開いていれば前に出す。必要なときだけ作り、閉じたら破棄する
 fn open_settings(app: &tauri::AppHandle) {
     platform::before_show(app);
@@ -76,7 +51,7 @@ fn open_settings(app: &tauri::AppHandle) {
     }
     let built = tauri::WebviewWindowBuilder::new(app, SETTINGS_LABEL, tauri::WebviewUrl::App("index.html#settings".into()))
         .title("スズリの設定")
-        .inner_size(480.0, 680.0)
+        .inner_size(480.0, 720.0)
         .resizable(false)
         .center()
         .build();
@@ -146,54 +121,13 @@ fn main() {
             }
 
             let open = MenuItem::with_id(app, "open", "開く", true, None::<&str>)?;
-            // 押し間違いで消さないよう、サブメニューの中の項目を選んだときだけリセットする
-            let reset = Submenu::with_items(
-                app,
-                "学習をリセット",
-                true,
-                &[&MenuItem::with_id(app, "reset_history", "すべての学習を消す", true, None::<&str>)?],
-            )?;
-            let autostart = CheckMenuItem::with_id(
-                app,
-                "autostart",
-                "ログイン時に起動",
-                true,
-                app.autolaunch().is_enabled().unwrap_or(false),
-                None::<&str>,
-            )?;
-            // 3つから1つを選ぶ。チェックは選んだときに付け直す
-            let themes = [
-                (Theme::System, "OS に合わせる"),
-                (Theme::Light, "ライト"),
-                (Theme::Dark, "ダーク"),
-            ]
-            .into_iter()
-            .map(|(t, label)| {
-                CheckMenuItem::with_id(app, theme_menu_id(t), label, true, t == theme, None::<&str>).map(|item| (t, item))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-            let appearance = Submenu::with_items(app, "外観", true, &[&themes[0].1, &themes[1].1, &themes[2].1])?;
-            let start_input = app.state::<AppState>().settings.get().start_input_mode;
-            let inputs = [
-                (StartInputMode::Kana, "かな"),
-                (StartInputMode::Alnum, "英数"),
-                (StartInputMode::MatchIme, "IME に合わせる"),
-            ]
-            .into_iter()
-            .map(|(m, label)| {
-                CheckMenuItem::with_id(app, input_menu_id(m), label, true, m == start_input, None::<&str>)
-                    .map(|item| (m, item))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-            let input_mode =
-                Submenu::with_items(app, "起動時の入力モード", true, &[&inputs[0].1, &inputs[1].1, &inputs[2].1])?;
             let settings = MenuItem::with_id(app, "settings", "設定…", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().cloned().ok_or("アイコンがありません")?)
                 .tooltip("スズリ")
-                .menu(&Menu::with_items(app, &[&open, &settings, &input_mode, &appearance, &autostart, &reset, &quit])?)
-                .on_menu_event(move |app, event| match event.id.as_ref() {
+                .menu(&Menu::with_items(app, &[&open, &settings, &quit])?)
+                .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
                         // トレイから開いたときは戻り先がないので、貼り付けはしない
                         let state = app.state::<AppState>();
@@ -201,52 +135,7 @@ fn main() {
                         *state.ime_japanese.lock().unwrap() = None;
                         overlay::show(app);
                     }
-                    "reset_history" => {
-                        let state = app.state::<AppState>();
-                        // ユーザー辞書は学習ではないので消さない
-                        {
-                            let mut user = state.user.lock().unwrap();
-                            user.history = UserHistory::default();
-                            user.learned = LearnedWords::default();
-                            user.context = ContextHistory::default();
-                        }
-                        state.saver.request_history();
-                    }
-                    "autostart" => {
-                        let launcher = app.autolaunch();
-                        let enabled = launcher.is_enabled().unwrap_or(false);
-                        let result = if enabled { launcher.disable() } else { launcher.enable() };
-                        if let Err(e) = result {
-                            eprintln!("ログイン時の起動を切り替えられません: {e}");
-                        }
-                        // チェックは実際の登録状態に合わせる（切り替えに失敗したときも食い違わないように）
-                        let _ = autostart.set_checked(launcher.is_enabled().unwrap_or(false));
-                    }
                     "settings" => open_settings(app),
-                    id if id.starts_with(THEME_MENU_PREFIX) => {
-                        let Some(&(theme, _)) = themes.iter().find(|(t, _)| theme_menu_id(*t) == id) else {
-                            return;
-                        };
-                        for (t, item) in &themes {
-                            let _ = item.set_checked(*t == theme);
-                        }
-                        if let Err(e) = app.state::<AppState>().settings.update(|f| f.theme = theme) {
-                            eprintln!("{e}");
-                        }
-                        app.set_theme(theme.to_tauri());
-                        let _ = app.emit("theme", theme);
-                    }
-                    id if id.starts_with(INPUT_MENU_PREFIX) => {
-                        let Some(&(mode, _)) = inputs.iter().find(|(m, _)| input_menu_id(*m) == id) else {
-                            return;
-                        };
-                        for (m, item) in &inputs {
-                            let _ = item.set_checked(*m == mode);
-                        }
-                        if let Err(e) = app.state::<AppState>().settings.update(|f| f.start_input_mode = mode) {
-                            eprintln!("{e}");
-                        }
-                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -279,6 +168,12 @@ fn main() {
             commands::suspend_shortcuts,
             commands::resume_shortcuts,
             commands::get_theme,
+            commands::set_theme,
+            commands::get_start_input_mode,
+            commands::set_start_input_mode,
+            commands::get_autostart,
+            commands::set_autostart,
+            commands::reset_learning,
             commands::get_appearance,
             commands::set_appearance,
             commands::reset_window_geometry,

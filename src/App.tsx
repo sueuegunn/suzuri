@@ -93,7 +93,7 @@ type InputMode = "kana" | "alnum";
 
 /** Rust の "summon" イベントの中身 */
 type Summon = {
-  /** 始めるときの入力モード。トレイメニューの設定と呼び出し元の IME から Rust 側で決める */
+  /** 始めるときの入力モード。設定と呼び出し元の IME から Rust 側で決める */
   input: InputMode;
 };
 

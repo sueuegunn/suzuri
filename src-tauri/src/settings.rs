@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::input_history;
 use crate::shortcuts::Bindings;
 
-/// オーバーレイを呼び出したときの入力モード。トレイメニューの「起動時の入力モード」で選ぶ
+/// オーバーレイを呼び出したときの入力モード。設定画面の「起動時の入力モード」で選ぶ
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StartInputMode {
@@ -21,7 +21,7 @@ pub enum StartInputMode {
     MatchIme,
 }
 
-/// 画面の配色。トレイメニューの「外観」で選ぶ
+/// 画面の配色。設定画面の「配色」で選ぶ
 #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Theme {

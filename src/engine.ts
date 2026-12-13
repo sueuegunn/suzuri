@@ -8,6 +8,9 @@ import type { TypingStats } from "./typingStats";
 /** 画面の配色。system は OS の設定に合わせる */
 export type Theme = "system" | "light" | "dark";
 
+/** 呼び出したときの入力モード。matchIme は呼び出し元の OS の IME に合わせる。名前は Rust 側の StartInputMode と合わせる */
+export type StartInputMode = "kana" | "alnum" | "matchIme";
+
 /** オーバーレイの見た目。どちらも百分率 */
 export type Appearance = { textScale: number; opacity: number };
 
@@ -97,6 +100,15 @@ export const settings = {
   suspend: () => invoke<void>("suspend_shortcuts"),
   resume: () => invoke<void>("resume_shortcuts"),
   getTheme: () => invoke<Theme>("get_theme"),
+  /** 変えると各ウィンドウに "theme" イベントで知らせる */
+  setTheme: (theme: Theme) => invoke<void>("set_theme", { theme }),
+  getStartInputMode: () => invoke<StartInputMode>("get_start_input_mode"),
+  setStartInputMode: (mode: StartInputMode) => invoke<void>("set_start_input_mode", { mode }),
+  /** ログイン時に起動するか */
+  getAutostart: () => invoke<boolean>("get_autostart"),
+  setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
+  /** 学習をすべて消す。ユーザー辞書は残る */
+  resetLearning: () => invoke<void>("reset_learning"),
   getAppearance: () => invoke<Appearance>("get_appearance"),
   /** 範囲に収めた値を返す。変えるとオーバーレイに "appearance" イベントで知らせる */
   setAppearance: (appearance: Appearance) => invoke<Appearance>("set_appearance", { appearance }),

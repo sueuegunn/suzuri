@@ -37,7 +37,7 @@
   color: var(--fg);
 }
 
-/* ダーク。トレイメニューの「外観」か OS の設定で、theme.ts が data-theme="dark" を付ける。
+/* ダーク。設定画面の「配色」か OS の設定で、theme.ts が data-theme="dark" を付ける。
    macOS の暗い外観に寄せ、ピンは同じ色相のまま暗い背景で沈まないよう明るくする */
 :root[data-theme="dark"] {
   --bg: rgba(30, 30, 32, var(--bg-alpha));
@@ -734,6 +734,16 @@ body.settings-body {
 .settings .segmented.settings-control button {
   flex: 1;
   min-width: 0;
+}
+
+/* 長さの違う選択肢は、文字の長さに合わせて幅を分ける */
+.settings .segmented.settings-control.by-length button {
+  flex: auto;
+}
+
+.settings-confirm {
+  display: flex;
+  gap: 8px;
 }
 
 .range-value {

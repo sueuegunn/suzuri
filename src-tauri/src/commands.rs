@@ -4,11 +4,15 @@ use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use suzuri_engine::context::ContextHistory;
+use suzuri_engine::history::UserHistory;
+use suzuri_engine::learned::LearnedWords;
 use suzuri_engine::{CommitSegment, Conversion, UserPos, UserWord, WordTimes};
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-use crate::settings::{Appearance, InputHistorySize, KeyboardLayout, Theme};
+use crate::settings::{Appearance, InputHistorySize, KeyboardLayout, StartInputMode, Theme};
 use crate::typing_stats::Stats;
 use crate::shortcuts::Bindings;
 use crate::{AppState, input_history, overlay, platform};
@@ -352,6 +356,50 @@ pub fn set_shortcuts(app: AppHandle, state: State<'_, AppState>, bindings: Optio
 #[tauri::command]
 pub fn get_theme(state: State<'_, AppState>) -> Theme {
     state.settings.get().theme
+}
+
+/// 配色を変えて保存し、ウィンドウの枠と各ウィンドウの画面に反映する
+#[tauri::command]
+pub fn set_theme(app: AppHandle, state: State<'_, AppState>, theme: Theme) -> Result<(), String> {
+    state.settings.update(|f| f.theme = theme)?;
+    app.set_theme(theme.to_tauri());
+    let _ = app.emit("theme", theme);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_start_input_mode(state: State<'_, AppState>) -> StartInputMode {
+    state.settings.get().start_input_mode
+}
+
+#[tauri::command]
+pub fn set_start_input_mode(state: State<'_, AppState>, mode: StartInputMode) -> Result<(), String> {
+    state.settings.update(|f| f.start_input_mode = mode)
+}
+
+/// ログイン時に起動するよう OS に登録されているか。settings.json には持たず、実際の登録を見る
+#[tauri::command]
+pub fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let launcher = app.autolaunch();
+    let result = if enabled { launcher.enable() } else { launcher.disable() };
+    result.map_err(|e| format!("ログイン時の起動を切り替えられません: {e}"))
+}
+
+/// 学習をすべて消す。ユーザー辞書は学習ではないので消さない
+#[tauri::command]
+pub fn reset_learning(state: State<'_, AppState>) {
+    {
+        let mut user = state.user.lock().unwrap();
+        user.history = UserHistory::default();
+        user.learned = LearnedWords::default();
+        user.context = ContextHistory::default();
+    }
+    state.saver.request_history();
 }
 
 #[tauri::command]
