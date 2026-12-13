@@ -1,5 +1,5 @@
 // 画面の配色。設定画面の「配色」で選んだものを、ルートの data-theme に light か dark で入れる。
-// 「OS に合わせる」のときは OS の設定を見て決め、OS 側で切り替わったらついていく。
+// 「OS設定」のときは OS の設定を見て決め、OS 側で切り替わったらついていく。
 
 import { listen } from "@tauri-apps/api/event";
 import { settings, type Theme } from "./engine";

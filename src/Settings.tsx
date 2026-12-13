@@ -20,7 +20,7 @@ const START_INPUT_MODES: { key: StartInputMode; title: string }[] = [
 ];
 
 const THEMES: { key: Theme; title: string }[] = [
-  { key: "system", title: "OS に合わせる" },
+  { key: "system", title: "OS設定" },
   { key: "light", title: "ライト" },
   { key: "dark", title: "ダーク" },
 ];
@@ -235,7 +235,7 @@ export default function Settings() {
           </button>
         )}
       </div>
-      <h1>見た目</h1>
+      <h1>外観</h1>
       <div className="settings-row">
         <span>配色</span>
         <div className="segmented settings-control by-length">
