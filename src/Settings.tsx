@@ -141,9 +141,9 @@ export default function Settings() {
         </div>
       </div>
       <p className={"settings-message" + (message?.error ? " error" : "")}>{message?.text ?? ""}</p>
-      <h1>貼り付け</h1>
+      <h1>貼り付けモード</h1>
       <label className="settings-row">
-        <span>貼り付けたあともクリップボードに残す</span>
+        <span>クリップボードにも残す</span>
         <input
           type="checkbox"
           checked={keepPasted ?? false}
