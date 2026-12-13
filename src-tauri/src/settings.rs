@@ -227,6 +227,7 @@ mod tests {
     fn reads_old_settings() {
         let file: SettingsFile =
             serde_json::from_str(r#"{"shortcuts":{"new":"Ctrl+KeyK","previous":"Ctrl+Shift+KeyK"}}"#).unwrap();
+        // なくした「前回の状態を直す」の組み合わせが残っていても読める
         assert_eq!(file.shortcuts.new, "Ctrl+KeyK");
         assert_eq!(file.start_input_mode, StartInputMode::Kana);
         // なくした設定の letterCase が残っていても読める

@@ -141,7 +141,7 @@ fn main() {
             let theme = app.state::<AppState>().settings.get().theme;
             app.handle().set_theme(theme.to_tauri());
 
-            for e in app.state::<AppState>().shortcuts.register(app.handle()) {
+            if let Err(e) = app.state::<AppState>().shortcuts.register(app.handle()) {
                 eprintln!("ショートカットを登録できません: {e}");
             }
 
@@ -199,7 +199,7 @@ fn main() {
                         let state = app.state::<AppState>();
                         *state.caller.lock().unwrap() = None;
                         *state.ime_japanese.lock().unwrap() = None;
-                        overlay::show(app, overlay::Mode::New);
+                        overlay::show(app);
                     }
                     "reset_history" => {
                         let state = app.state::<AppState>();

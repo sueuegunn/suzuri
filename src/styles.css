@@ -627,8 +627,14 @@ body.settings-body {
   cursor: default;
 }
 
+.shortcut-control {
+  display: flex;
+  gap: 8px;
+}
+
+/* 記録中の案内に変わっても幅が動かないようにする */
 .shortcut-field {
-  min-width: 240px;
+  width: 200px;
   text-align: center;
 }
 

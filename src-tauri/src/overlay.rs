@@ -29,23 +29,11 @@ pub struct Placement {
     size: LogicalSize<f64>,
 }
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Mode {
-    /// 新しく入力する
-    New,
-    /// 前回の状態を編集する
-    Previous,
-}
-
-pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
+pub fn on_shortcut(app: &AppHandle, _shortcut: &Shortcut, event: ShortcutEvent) {
     if event.state() != ShortcutState::Pressed {
         return;
     }
     let state = app.state::<AppState>();
-    let Some(mode) = state.shortcuts.mode_of(shortcut) else {
-        return;
-    };
     // オーバーレイが出ている間に押したときは何もしない。出し直すと打ちかけの入力が消え、
     // 閉じていないので入力の履歴にも残らないため
     let visible = app
@@ -57,7 +45,7 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     let caller = platform::caller();
     *state.caller.lock().unwrap() = caller;
     *state.ime_japanese.lock().unwrap() = platform::ime_is_japanese(caller);
-    show(app, mode);
+    show(app);
 }
 
 /// 打った文字をローマ字としてかなにするか、そのまま入れるか
@@ -81,11 +69,10 @@ fn input_mode(start: StartInputMode, ime_japanese: Option<bool>) -> InputMode {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Summon {
-    mode: Mode,
     input: InputMode,
 }
 
-pub fn show(app: &AppHandle, mode: Mode) {
+pub fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
@@ -96,7 +83,7 @@ pub fn show(app: &AppHandle, mode: Mode) {
     let state = app.state::<AppState>();
     let ime_japanese = *state.ime_japanese.lock().unwrap();
     let input = input_mode(state.settings.get().start_input_mode, ime_japanese);
-    let _ = window.emit("summon", Summon { mode, input });
+    let _ = window.emit("summon", Summon { input });
     platform::before_show(app);
     let _ = window.show();
     let _ = window.set_focus();

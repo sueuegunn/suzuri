@@ -1,7 +1,7 @@
 // ショートカットの組み合わせと、キー入力・表示の相互変換。
 // 組み合わせは Rust 側と同じ「修飾キー+…+キーのコード」の文字列（例: `Alt+Shift+KeyJ`）で持つ。
 
-export type Bindings = { new: string; previous: string };
+export type Bindings = { new: string };
 
 type KeyInput = { code: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean };
 

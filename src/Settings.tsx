@@ -13,11 +13,6 @@ const TABS: { key: Tab; title: string }[] = [
   { key: "typing", title: "キー統計" },
 ];
 
-const ROWS: { kind: keyof Bindings; title: string }[] = [
-  { kind: "new", title: "新しく入力する" },
-  { kind: "previous", title: "前回の状態を直す" },
-];
-
 /** 見た目の設定の項目。範囲は Rust 側の Appearance と合わせる */
 const SLIDERS: { key: keyof Appearance; title: string; min: number; max: number; step: number }[] = [
   { key: "textScale", title: "文字の大きさ", min: 70, max: 200, step: 10 },
@@ -31,7 +26,7 @@ const APPEARANCE_SAVE_MS = 300;
 export default function Settings() {
   const [tab, setTab] = useState<Tab>("general");
   const [bindings, setBindings] = useState<Bindings | null>(null);
-  const [recording, setRecording] = useState<keyof Bindings | null>(null);
+  const [recording, setRecording] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [appearance, setAppearance] = useState<Appearance | null>(null);
   const [keepPasted, setKeepPasted] = useState<boolean | null>(null);
@@ -71,13 +66,13 @@ export default function Settings() {
   };
 
   const stop = () => {
-    setRecording(null);
+    setRecording(false);
     settings.resume();
   };
 
-  const start = (kind: keyof Bindings) => {
+  const start = () => {
     setMessage(null);
-    setRecording(kind);
+    setRecording(true);
     // 登録したままだと、今のショートカットを押したときにオーバーレイが開いてしまい記録できない
     settings.suspend();
   };
@@ -101,8 +96,7 @@ export default function Settings() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const kind = recordingRef.current;
-      if (!kind || !bindings) return;
+      if (!recordingRef.current) return;
       // ブラウザの機能（Ctrl+R の再読み込みなど）を動かさない
       e.preventDefault();
       if (e.code === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
@@ -116,7 +110,7 @@ export default function Settings() {
         return;
       }
       stop();
-      save({ ...bindings, [kind]: r.accelerator }, "変更しました");
+      save({ new: r.accelerator }, "変更しました");
     };
     // 記録中にウィンドウから離れたら、記録をやめてショートカットを戻す
     const onBlur = () => recordingRef.current && stop();
@@ -126,35 +120,33 @@ export default function Settings() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onBlur);
     };
-  }, [bindings]);
+  }, []);
 
   const general = (
     <>
       <h1>ショートカット</h1>
-      {ROWS.map(({ kind, title }) => (
-        <div className="settings-row" key={kind}>
-          <span>{title}</span>
+      <div className="settings-row">
+        <span>新しく入力する</span>
+        <div className="shortcut-control">
           <button
-            className={"shortcut-field" + (recording === kind ? " recording" : "")}
-            onClick={() => (recording === kind ? stop() : start(kind))}
+            className={"shortcut-field" + (recording ? " recording" : "")}
+            onClick={() => (recording ? stop() : start())}
           >
-            {recording === kind ? "キーを押してください（Esc でやめる）" : bindings ? label(bindings[kind], MAC) : "…"}
+            {recording ? "キーを押す（Esc でやめる）" : bindings ? label(bindings.new, MAC) : "…"}
+          </button>
+          <button onClick={() => save(undefined, "既定に戻しました")} disabled={recording}>
+            既定に戻す
           </button>
         </div>
-      ))}
-      <p className={"settings-message" + (message?.error ? " error" : "")}>{message?.text ?? ""}</p>
-      <div className="settings-actions">
-        <button onClick={() => save(undefined, "既定に戻しました")} disabled={recording !== null}>
-          既定に戻す
-        </button>
       </div>
+      <p className={"settings-message" + (message?.error ? " error" : "")}>{message?.text ?? ""}</p>
       <h1>貼り付け</h1>
       <label className="settings-row">
         <span>貼り付けたあともクリップボードに残す</span>
         <input
           type="checkbox"
           checked={keepPasted ?? false}
-          disabled={keepPasted === null || recording !== null}
+          disabled={keepPasted === null || recording}
           onChange={(e) => changeKeepPasted(e.target.checked)}
         />
       </label>
@@ -166,7 +158,7 @@ export default function Settings() {
             <button
               key={size}
               className={historySize === size ? "selected" : ""}
-              disabled={historySize === null || recording !== null}
+              disabled={historySize === null || recording}
               onClick={() => changeHistorySize(size)}
             >
               {`${size}件`}
@@ -175,8 +167,8 @@ export default function Settings() {
         </div>
       </div>
       <div className="settings-row">
-        <span>保存した入力と前回の状態</span>
-        <button onClick={clearHistory} disabled={recording !== null}>
+        <span>保存した入力</span>
+        <button onClick={clearHistory} disabled={recording}>
           リセット
         </button>
       </div>
@@ -191,7 +183,7 @@ export default function Settings() {
               max={max}
               step={step}
               value={appearance?.[key] ?? min}
-              disabled={!appearance || recording !== null}
+              disabled={!appearance || recording}
               onChange={(e) => appearance && changeAppearance({ ...appearance, [key]: Number(e.target.value) })}
             />
             <span className="range-value">{appearance ? `${appearance[key]}%` : ""}</span>
@@ -207,7 +199,7 @@ export default function Settings() {
               .then(() => setMessage({ text: "位置と大きさを元に戻しました", error: false }))
               .catch((e) => setMessage({ text: String(e), error: true }))
           }
-          disabled={recording !== null}
+          disabled={recording}
         >
           元に戻す
         </button>
@@ -224,7 +216,7 @@ export default function Settings() {
             className={tab === key ? "selected" : ""}
             onClick={() => setTab(key)}
             // 記録中はショートカットの登録を外しているので、記録を終えるまで切り替えない
-            disabled={recording !== null}
+            disabled={recording}
           >
             {title}
           </button>
@@ -233,7 +225,7 @@ export default function Settings() {
       {tab === "dictionary" ? (
         <UserDictionarySettings />
       ) : tab === "typing" ? (
-        <TypingStatsSettings disabled={recording !== null} />
+        <TypingStatsSettings disabled={recording} />
       ) : (
         general
       )}

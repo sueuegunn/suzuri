@@ -93,7 +93,6 @@ type InputMode = "kana" | "alnum";
 
 /** Rust の "summon" イベントの中身 */
 type Summon = {
-  mode: "new" | "previous";
   /** 始めるときの入力モード。トレイメニューの設定と呼び出し元の IME から Rust 側で決める */
   input: InputMode;
 };
@@ -939,7 +938,7 @@ export default function App() {
     };
   }, []);
 
-  // 起動したら、保存した履歴の一番新しいものを前回にする（再起動しても「前回を直す」で呼び出せる）。
+  // 起動したら、保存した履歴の一番新しいものを前回にする（再起動しても↑で呼び出せる）。
   // 設定画面で履歴を消したら、前回も忘れる
   useEffect(() => {
     inputHistory
@@ -1009,7 +1008,7 @@ export default function App() {
         if (id !== summonRef.current || closedRef.current) return;
         setShown(true);
       });
-      update(e.payload.mode === "previous" ? previousRef.current : emptySession);
+      update(emptySession);
       browseRef.current = null;
       // 設定で件数を変えたり消したりしていることがあるので、呼び出されるたびに読み直す
       inputHistory
