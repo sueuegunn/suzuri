@@ -628,13 +628,17 @@ body.settings-body {
 }
 
 .shortcut-control {
-  display: flex;
   gap: 8px;
 }
 
-/* 記録中の案内に変わっても幅が動かないようにする */
-.shortcut-field {
-  width: 200px;
+.shortcut-control button {
+  flex: none;
+}
+
+/* 残りの幅いっぱいに使い、左端をほかの行の操作部品にそろえる */
+.shortcut-control .shortcut-field {
+  flex: 1;
+  min-width: 0;
   text-align: center;
 }
 
@@ -689,7 +693,7 @@ body.settings-body {
   accent-color: var(--accent);
 }
 
-/* 幅をそろえる操作部品（件数の選択肢と見た目のスライダー）。左端を縦にそろえる */
+/* 幅をそろえる操作部品（ショートカットの欄、件数の選択肢、見た目のスライダー）。左端を縦にそろえる */
 .settings-control {
   display: flex;
   align-items: center;

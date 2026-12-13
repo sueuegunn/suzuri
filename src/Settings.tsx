@@ -67,11 +67,12 @@ export default function Settings() {
 
   const stop = () => {
     setRecording(false);
+    setMessage(null);
     settings.resume();
   };
 
   const start = () => {
-    setMessage(null);
+    setMessage({ text: "使いたい組み合わせを押してください（Esc でやめる）", error: false });
     setRecording(true);
     // 登録したままだと、今のショートカットを押したときにオーバーレイが開いてしまい記録できない
     settings.suspend();
@@ -127,12 +128,12 @@ export default function Settings() {
       <h1>ショートカット</h1>
       <div className="settings-row">
         <span>新しく入力する</span>
-        <div className="shortcut-control">
+        <div className="settings-control shortcut-control">
           <button
             className={"shortcut-field" + (recording ? " recording" : "")}
             onClick={() => (recording ? stop() : start())}
           >
-            {recording ? "キーを押す（Esc でやめる）" : bindings ? label(bindings.new, MAC) : "…"}
+            {recording ? "キーを押す" : bindings ? label(bindings.new, MAC) : "…"}
           </button>
           <button onClick={() => save(undefined, "既定に戻しました")} disabled={recording}>
             既定に戻す
