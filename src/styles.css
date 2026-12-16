@@ -628,8 +628,11 @@ body.settings-body {
   margin-top: 0;
 }
 
+/* 項目の間はほかのタブより少し詰める。ウィンドウの高さ 720 に、macOS でもスクロールせずに収める
+   （12px のときは Windows でも余りが 5px ほどしかなく、macOS でははみ出した） */
 .settings-general .settings-row {
   padding-left: 8px;
+  margin-bottom: 10px;
 }
 
 /* どの項目の知らせもここに出す。出ても項目が動かないよう、ウィンドウの下端に置く */
