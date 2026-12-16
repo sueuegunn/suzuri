@@ -590,6 +590,9 @@ body.settings-body {
 .settings {
   padding: 20px 24px;
   font-size: 14px;
+  /* 行の高さは書体まかせにしない。macOS で日本語に使う Osaka−等幅は行が高く、一般タブが
+     ウィンドウに収まらずスクロールした。Windows の Verdana の行の高さ（約 1.2）にそろえる */
+  line-height: 1.2;
   /* ウィンドウの高さいっぱいに使い、ユーザー辞書の一覧を下端まで伸ばす */
   box-sizing: border-box;
   height: 100vh;
