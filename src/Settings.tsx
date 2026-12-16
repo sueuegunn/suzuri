@@ -34,7 +34,7 @@ const SLIDERS: { key: keyof Appearance; title: string; min: number; max: number;
 /** つまみを動かしている間は保存せず、止めてからまとめて保存する */
 const APPEARANCE_SAVE_MS = 300;
 
-/** トレイの「設定…」から開くウィンドウ。「一般」「ユーザー辞書」「キー統計」のタブに分ける */
+/** トレイの「設定」から開くウィンドウ。「一般」「ユーザー辞書」「キー統計」のタブに分ける */
 export default function Settings() {
   const [tab, setTab] = useState<Tab>("general");
   const [bindings, setBindings] = useState<Bindings | null>(null);

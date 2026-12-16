@@ -121,7 +121,7 @@ fn main() {
             }
 
             let open = MenuItem::with_id(app, "open", "開く", true, None::<&str>)?;
-            let settings = MenuItem::with_id(app, "settings", "設定…", true, None::<&str>)?;
+            let settings = MenuItem::with_id(app, "settings", "設定", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().cloned().ok_or("アイコンがありません")?)
