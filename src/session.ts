@@ -117,6 +117,11 @@ export function punctuationFences(kana: string, boundaries: number[]): number[] 
   return boundaries.filter((b) => b > 0 && SENTENCE_BREAKS.has(chars[b - 1]));
 }
 
+/** `start` から始まる文節を打ったときに、区切り直してよい一番前の位置（`retypeRange` の説明の、越えない区切り） */
+export function retypeFloor(pinned: number[], fixed: number[], fences: number[], start: number, from: number): number {
+  return Math.max(0, ...[...pinned, ...fixed].filter((b) => b <= start), ...fences.filter((b) => b <= from));
+}
+
 /**
  * 打ったときに区切り直す範囲。直した文節に加えて、1つ前の文節と、打った位置から
  * RETYPE_WINDOW 文字以内に始まる文節を含める。打っている途中は語の切れ目が決まりきらず
@@ -137,7 +142,7 @@ export function retypeRange(
   rightIntact = false,
 ): [number, number] {
   const [start, around] = rangeAround(boundaries, from, to, n);
-  const floor = Math.max(0, ...[...pinned, ...fixed].filter((b) => b <= start), ...fences.filter((b) => b <= from));
+  const floor = retypeFloor(pinned, fixed, fences, start, from);
   const previous = Math.max(0, ...boundaries.filter((b) => b < start));
   const near = Math.min(previous, ...boundaries.filter((b) => b >= from - RETYPE_WINDOW && b < start));
   const reach = from - RETYPE_WINDOW <= 0 ? 0 : near;

@@ -17,6 +17,7 @@ const USER_WORDS: &[(&str, &str, UserPos)] = &[
     ("たなか", "田中", UserPos::Person),
     ("すずり", "スズリ", UserPos::Organization),
     ("かい", "KAI", UserPos::Noun),
+    ("てすと けーす", "テスト ケース", UserPos::Noun),
 ];
 const USER_SENTENCES: &[&str] = &[
     "たなかさんにあう",
@@ -26,6 +27,7 @@ const USER_SENTENCES: &[&str] = &[
     "かいぎにでる",
     "かいをひらく",
     "にかいめ",
+    "あたらしいてすと けーすをかく",
 ];
 
 const SENTENCES: &[&str] = &[
@@ -72,6 +74,15 @@ fn main() {
     let t = Instant::now();
     engine.convert_with_boundaries(s, &boundaries, &empty);
     println!("区切り指定での再変換（{}文字）: {:?}", n, t.elapsed());
+
+    // スペース入りの登録語を探しながらの区切り直し（長い読みの語がある状態）
+    let mut spaced = UserData::default();
+    spaced.dictionary.add(&format!("{} {}", "あ".repeat(15), "い".repeat(16)), "長い語", UserPos::Noun).unwrap();
+    let text = "これは てすと です ".repeat(6);
+    let len = text.chars().count();
+    let t = Instant::now();
+    engine.resegment(&text, &[len - 12], len - 12..len, len, 0, &spaced);
+    println!("スペース入りの登録語を探す区切り直し（{len}文字）: {:?}", t.elapsed());
 
     // 右ドラッグで選んだ範囲を1文節にし、その両側を区切り直したとき
     let (from, to) = (n / 3, n / 2);

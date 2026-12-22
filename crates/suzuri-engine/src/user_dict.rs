@@ -50,7 +50,7 @@ impl UserPos {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserWord {
-    /// ひらがな（と「ー」・英数字）の読み
+    /// ひらがな（と「ー」・英数字・記号・途中の半角スペース）の読み
     pub reading: String,
     pub surface: String,
     pub pos: UserPos,
@@ -273,7 +273,7 @@ impl UserDictionary {
 
 /// 引くときに読みの1文字をそろえる。英字は小文字に、全角の英数字・記号は半角に、ローマ字入力で日本語の記号に
 /// なるもの（「、。「」・ー」）はその元の半角にする。打ったモード（かな・英数）や IME の全角・半角で読みの記号が
-/// 変わっても、同じ語を引けるようにするため。1文字を1文字に置き換えるので、文字位置は変わらない
+/// 変わっても、同じ語を引けるようにするため。全角スペースも半角にする。1文字を1文字に置き換えるので、文字位置は変わらない
 pub(crate) fn fold_char(c: char) -> char {
     let c = match c {
         '！'..='～' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
@@ -284,18 +284,20 @@ pub(crate) fn fold_char(c: char) -> char {
         '・' => '/',
         'ー' => '-',
         '〜' => '~',
+        '\u{3000}' => ' ',
         _ => c,
     };
     c.to_ascii_lowercase()
 }
 
-/// 読みをそろえて確かめる。前後の空白を除き、カタカナをひらがなに、全角の英数字・記号を半角にする（設定画面で
-/// IME が全角のまま打っても登録できるように）。打った読みに出てくる文字（ひらがな・「ー」・英数字・記号）だけを受け付ける
+/// 読みをそろえて確かめる。前後の空白を除き、カタカナをひらがなに、全角の英数字・記号・スペースを半角にする（設定画面で
+/// IME が全角のまま打っても登録できるように）。打った読みに出てくる文字（ひらがな・「ー」・英数字・記号・半角スペース）だけを受け付ける
 fn normalize_reading(reading: &str) -> Result<String, UserDictError> {
     let reading: String = katakana_to_hiragana(reading.trim())
         .chars()
         .map(|c| match c {
             '！'..='～' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            '\u{3000}' => ' ',
             _ => c,
         })
         .collect();
@@ -305,13 +307,9 @@ fn normalize_reading(reading: &str) -> Result<String, UserDictError> {
     if reading.chars().count() > MAX_READING_CHARS {
         return Err(UserDictError::Invalid(format!("読みは {MAX_READING_CHARS} 文字までです")));
     }
-    if reading.chars().any(char::is_whitespace) {
-        // スペースは変換で必ず文節の切れ目になるので、またがる語は出せない
-        return Err(UserDictError::Invalid("読みにスペースは入れられません".into()));
-    }
     // 記号は、文字（漢字・カタカナなど）でも空白・制御文字でもないもの
-    let symbol = |c: char| !c.is_alphanumeric() && !c.is_control();
-    let ok = |c: char| matches!(c, 'ぁ'..='ゖ' | 'ー') || c.is_ascii_alphanumeric() || symbol(c);
+    let symbol = |c: char| !c.is_alphanumeric() && !c.is_control() && !c.is_whitespace();
+    let ok = |c: char| matches!(c, 'ぁ'..='ゖ' | 'ー') || c.is_ascii_alphanumeric() || c == ' ' || symbol(c);
     if !reading.chars().all(ok) {
         return Err(UserDictError::Invalid("読みはひらがな・英数字・記号で入れてください".into()));
     }
@@ -390,7 +388,14 @@ mod tests {
         // 長音と「-」も同じに引く
         assert_eq!(d.add("らーめん", "ラーメン", UserPos::Noun).unwrap().reading, "らーめん");
         assert_eq!(d.lookup("ら-めん").len(), 1);
-        assert!(d.add("よ み", "読み", UserPos::Noun).is_err());
+        // 途中のスペースは受け付け、全角は半角にそろえる。タブや改行は受け付けない
+        assert_eq!(d.add(" てすと　けーす ", "テスト ケース", UserPos::Noun).unwrap().reading, "てすと けーす");
+        assert_eq!(d.lookup("てすと けーす").len(), 1);
+        assert_eq!(d.lookup("てすと　けーす").len(), 1);
+        let restored = UserDictionary::deserialize(&d.serialize()).unwrap();
+        assert_eq!(restored.words(), d.words());
+        assert!(d.add("　", "空白", UserPos::Noun).is_err());
+        assert!(d.add("よ\nみ", "読み", UserPos::Noun).is_err());
         assert!(d.add("よ	み", "読み", UserPos::Noun).is_err());
     }
 

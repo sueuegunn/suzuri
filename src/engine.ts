@@ -44,9 +44,9 @@ export const engine = {
   suggest: (reading: string, starts: number[]) => invoke<Suggestion | null>("suggest", { reading, starts }),
   convertWithBoundaries: (reading: string, boundaries: number[]) =>
     invoke<EngineSegment[]>("convert_with_boundaries", { reading, boundaries }),
-  /** [start, end) の内側だけ自動で区切り直す。caret は直したあとの入力カーソルの位置 */
-  resegment: (reading: string, boundaries: number[], start: number, end: number, caret: number) =>
-    invoke<EngineSegment[]>("resegment", { reading, boundaries, start, end, caret }),
+  /** [start, end) の内側だけ自動で区切り直す。caret は直したあとの入力カーソルの位置、floor は区切り直してよい一番前の位置 */
+  resegment: (reading: string, boundaries: number[], start: number, end: number, caret: number, floor: number) =>
+    invoke<EngineSegment[]>("resegment", { reading, boundaries, start, end, caret, floor }),
   /** ranges のそれぞれ [start, end) の内側だけ自動で区切り直す */
   resegmentRanges: (reading: string, boundaries: number[], ranges: [number, number][]) =>
     invoke<EngineSegment[]>("resegment_ranges", { reading, boundaries, ranges }),

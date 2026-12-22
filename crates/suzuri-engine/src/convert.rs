@@ -131,15 +131,21 @@ impl Engine {
 
     /// `boundaries` は保ったまま、`range` の内側だけ自動で区切り直す。
     /// ひらがなを直したとき、直した文節だけ区切り直すのに使う。
-    /// `caret` は直したあとの入力カーソルの位置。半角の並びに続く空白を、その直前なら並びに含める
+    /// `caret` は直したあとの入力カーソルの位置。半角の並びに続く空白を、その直前なら並びに含める。
+    /// `floor` は区切り直してよい一番前の位置。`range` にかかるスペース入りの登録語があれば、その先頭まで範囲を広げる
+    /// （スペースで分かれた前の部分が範囲より前に残り、長い語がつながらなくなるのを防ぐ）
     pub fn resegment(
         &self,
         reading: &str,
         boundaries: &[usize],
         range: Range<usize>,
         caret: usize,
+        floor: usize,
         user: &UserData,
     ) -> Conversion {
+        let start = spaced_word_start(reading, range.start, floor, user)
+            .map_or(range.start, |s| boundaries.iter().copied().filter(|&b| b <= s).max().unwrap_or(0).max(floor));
+        let range = start..range.end;
         self.run(reading, boundaries, &[range], Some(caret), user)
     }
 
@@ -201,9 +207,16 @@ impl Engine {
         // 打つそばからの区切り直しで影響し合うため（画面は句読点の直後の区切りを越えて区切り直さない）
         // 半角の英数字と記号に挟まれたスペース（「Hello World」）と、その並びに続く末尾や入力カーソルの直前のスペース（「Hello 」）は
         // 1語の中なので切らない
+        // スペース入りの登録語（「てすと けーす」）が最良経路に入ったときも、その語の中では切らない
+        let mut in_word = vec![false; n + 1];
+        for node in path.iter().map(|&i| &lat.nodes[i]) {
+            if matches!(node.source, Source::User(_)) && chars[node.start..node.end].iter().any(|c| c.is_whitespace()) {
+                in_word[node.start + 1..node.end].fill(true);
+            }
+        }
         for (i, &c) in chars.iter().enumerate() {
             if (c.is_whitespace() && !in_ascii_run(&chars, i, caret)) || SENTENCE_BREAKS.contains(&c) {
-                cuts.extend([i, i + 1].into_iter().filter(|&p| 0 < p && p < n && inside(p)));
+                cuts.extend([i, i + 1].into_iter().filter(|&p| 0 < p && p < n && inside(p) && !in_word[p]));
             }
         }
         cuts.sort_unstable();
@@ -674,6 +687,21 @@ struct Analysis {
     content_pos: usize,
 }
 
+/// スペース入りの登録語のうち、`floor` 以降で始まり、文字位置 `start` をまたぐものの先頭（一番前のもの）
+fn spaced_word_start(reading: &str, start: usize, floor: usize, user: &UserData) -> Option<usize> {
+    let max = user.dictionary.max_chars();
+    if max == 0 || !reading.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let folded: Vec<char> = reading.chars().map(fold_char).collect();
+    (floor.max((start + 1).saturating_sub(max))..start).find(|&s| {
+        (start + 1..=folded.len().min(s + max)).any(|e| {
+            let word = &folded[s..e];
+            word.contains(&' ') && !user.dictionary.lookup_folded(&word.iter().collect::<String>()).is_empty()
+        })
+    })
+}
+
 /// 1語にまとめる並びに入る文字か。半角の英数字と記号は、文節で区切らずにまとめる
 /// （「UI」「3.14」「foo_bar」「user@example.com」）。半角の空白は、前が半角の英数字か記号で、
 /// 後ろも半角の英数字か記号、または入力の末尾のときに入れる（「Hello World」は1語。
@@ -860,6 +888,37 @@ mod tests {
         assert_eq!(view(&c), [(0, 3, "私"), (3, 6, "ハハシ")]);
     }
 
+    #[test]
+    fn user_word_may_contain_spaces() {
+        let e = engine();
+        let mut user = UserData::default();
+        user.dictionary.add("はし わたる", "ハシ ワタル", UserPos::Noun).unwrap();
+        let c = e.convert("わたしは はし わたるを", &user);
+        assert_eq!(view(&c), [(0, 4, "私は"), (4, 5, " "), (5, 12, "ハシ ワタルを")]);
+        // 全角のスペースで打っても引く
+        let c = e.convert("はし　わたる", &user);
+        assert_eq!(view(&c), [(0, 6, "ハシ ワタル")]);
+        // 登録語でないところのスペースは、今までどおりそれだけで1文節
+        let c = e.convert("わたし わたる", &user);
+        assert_eq!(view(&c), [(0, 3, "私"), (3, 4, " "), (4, 7, "渡る")]);
+        // 英字の語
+        user.dictionary.add("foo bar", "FooBar", UserPos::Noun).unwrap();
+        assert_eq!(view(&e.convert("foo barを", &user)), [(0, 8, "FooBarを")]);
+    }
+
+    #[test]
+    fn resegment_extends_to_spaced_user_word() {
+        let e = engine();
+        let mut user = UserData::default();
+        user.dictionary.add("はし わたる", "ハシ ワタル", UserPos::Noun).unwrap();
+        // 区切り直す範囲が語の途中から始まっていても、語の先頭まで広げてつなぐ
+        let c = e.resegment("わたしははし わたる", &[4, 6, 7], 7..10, 10, 0, &user);
+        assert_eq!(view(&c), [(0, 4, "私は"), (4, 10, "ハシ ワタル")]);
+        // 手で置いた区切りなど、floor より前には広げない
+        let c = e.resegment("わたしははし わたる", &[4, 6, 7], 7..10, 10, 6, &user);
+        assert_eq!(view(&c), [(0, 4, "私は"), (4, 6, "橋"), (6, 7, " "), (7, 10, "渡る")]);
+    }
+
     fn manual(reading: &str, surface: &str) -> CommitSegment {
         CommitSegment {
             reading: reading.into(),
@@ -962,9 +1021,9 @@ mod tests {
     fn resegments_only_inside_range() {
         let e = engine();
         // 0..4 は1文節に固定し、4..10 だけ自動で区切る
-        let c = e.resegment("わたしははしをわたる", &[4], 4..10, 10, &UserData::default());
+        let c = e.resegment("わたしははしをわたる", &[4], 4..10, 10, 4, &UserData::default());
         assert_eq!(view(&c), [(0, 4, "私は"), (4, 7, "橋を"), (7, 10, "渡る")]);
-        let c = e.resegment("わたしははしをわたる", &[2], 4..10, 10, &UserData::default());
+        let c = e.resegment("わたしははしをわたる", &[2], 4..10, 10, 4, &UserData::default());
         assert_eq!(c.segments[0].end, 2);
     }
 
@@ -1040,7 +1099,7 @@ mod tests {
         let e = engine();
         let readings = |text: &str, boundaries: &[usize], caret: usize| -> Vec<String> {
             let n = text.chars().count();
-            let c = e.resegment(text, boundaries, 0..n, caret, &UserData::default());
+            let c = e.resegment(text, boundaries, 0..n, caret, 0, &UserData::default());
             c.segments.iter().map(|s| s.reading.clone()).collect()
         };
         // 後ろに日本語があっても、半角の並びに続けて打った空白で文節を分けない
