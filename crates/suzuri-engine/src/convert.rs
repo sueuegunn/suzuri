@@ -116,7 +116,7 @@ impl Engine {
     /// 読みを自動で文節に区切り、各文節の候補を返す
     pub fn convert(&self, reading: &str, user: &UserData) -> Conversion {
         let n = reading.chars().count();
-        self.run(reading, &[], std::slice::from_ref(&(0..n)), user)
+        self.run(reading, &[], std::slice::from_ref(&(0..n)), None, user)
     }
 
     /// ユーザーが決めた区切り（文字位置）に従って、各文節の候補を返す
@@ -126,19 +126,21 @@ impl Engine {
         boundaries: &[usize],
         user: &UserData,
     ) -> Conversion {
-        self.run(reading, boundaries, &[], user)
+        self.run(reading, boundaries, &[], None, user)
     }
 
     /// `boundaries` は保ったまま、`range` の内側だけ自動で区切り直す。
-    /// ひらがなを直したとき、直した文節だけ区切り直すのに使う
+    /// ひらがなを直したとき、直した文節だけ区切り直すのに使う。
+    /// `caret` は直したあとの入力カーソルの位置。半角の並びに続く空白を、その直前なら並びに含める
     pub fn resegment(
         &self,
         reading: &str,
         boundaries: &[usize],
         range: Range<usize>,
+        caret: usize,
         user: &UserData,
     ) -> Conversion {
-        self.run(reading, boundaries, &[range], user)
+        self.run(reading, boundaries, &[range], Some(caret), user)
     }
 
     /// `boundaries` は保ったまま、`ranges` のそれぞれの内側だけ自動で区切り直す。
@@ -150,7 +152,7 @@ impl Engine {
         ranges: &[Range<usize>],
         user: &UserData,
     ) -> Conversion {
-        self.run(reading, boundaries, ranges, user)
+        self.run(reading, boundaries, ranges, None, user)
     }
 
     fn run(
@@ -158,6 +160,7 @@ impl Engine {
         reading: &str,
         boundaries: &[usize],
         auto: &[Range<usize>],
+        caret: Option<usize>,
         user: &UserData,
     ) -> Conversion {
         // 自動で区切る範囲の内側か（範囲の端は固定した区切りとして残す）
@@ -165,7 +168,7 @@ impl Engine {
         if reading.is_empty() {
             return Conversion { segments: vec![] };
         }
-        let lat = self.build_lattice(reading, user, true);
+        let lat = self.build_lattice(reading, user, caret, true);
         let n = lat.len();
         let mut fixed: Vec<usize> = boundaries
             .iter()
@@ -188,7 +191,7 @@ impl Engine {
         let mut cuts = fixed;
         for w in path.windows(2) {
             let (a, b) = (&lat.nodes[w[0]], &lat.nodes[w[1]]);
-            let in_run = in_ascii_run(&chars, b.start - 1) && in_ascii_run(&chars, b.start);
+            let in_run = in_ascii_run(&chars, b.start - 1, caret) && in_ascii_run(&chars, b.start, caret);
             if inside(b.start) && !in_run && self.dict.is_boundary(a.rid, b.lid) {
                 cuts.push(b.start);
             }
@@ -196,10 +199,10 @@ impl Engine {
         // スペースと句読点は前後の語と切り離し、それだけで1文節にする。
         // 句読点の後ろが次の語とつながる（「？そうなんです」）と、句読点で区切られた文どうしが
         // 打つそばからの区切り直しで影響し合うため（画面は句読点の直後の区切りを越えて区切り直さない）
-        // 半角の英数字と記号に挟まれたスペース（「Hello World」）と、その並びに続く末尾のスペース（「Hello 」）は
+        // 半角の英数字と記号に挟まれたスペース（「Hello World」）と、その並びに続く末尾や入力カーソルの直前のスペース（「Hello 」）は
         // 1語の中なので切らない
         for (i, &c) in chars.iter().enumerate() {
-            if (c.is_whitespace() && !in_ascii_run(&chars, i)) || SENTENCE_BREAKS.contains(&c) {
+            if (c.is_whitespace() && !in_ascii_run(&chars, i, caret)) || SENTENCE_BREAKS.contains(&c) {
                 cuts.extend([i, i + 1].into_iter().filter(|&p| 0 < p && p < n && inside(p)));
             }
         }
@@ -221,7 +224,13 @@ impl Engine {
     }
 
     /// `with_learned` なら区切りの学習で覚えた語も足す
-    fn build_lattice<'a>(&self, reading: &'a str, user: &'a UserData, with_learned: bool) -> Lattice<'a> {
+    fn build_lattice<'a>(
+        &self,
+        reading: &'a str,
+        user: &'a UserData,
+        caret: Option<usize>,
+        with_learned: bool,
+    ) -> Lattice<'a> {
         let offsets: Vec<usize> = reading
             .char_indices()
             .map(|(i, _)| i)
@@ -253,7 +262,7 @@ impl Engine {
                 source: Source::Plain,
             });
             // 半角の英数字と記号の並び（「UI」「MP3」「3.14」「foo_bar」）は辞書にないので、まとめて1語にする
-            let in_run = |i: usize| in_ascii_run(&chars, i);
+            let in_run = |i: usize| in_ascii_run(&chars, i, caret);
             if in_run(start) && (start == 0 || !in_run(start - 1)) {
                 let end = (start..n).find(|&i| !in_run(i)).unwrap_or(n);
                 // 数なら数の品詞にし、後ろの助数詞（「1000円」）と1文節にまとまるようにする
@@ -532,7 +541,7 @@ impl Engine {
         if reading.is_empty() {
             return None;
         }
-        let lat = self.build_lattice(reading, user, false);
+        let lat = self.build_lattice(reading, user, None, false);
         let n = lat.len();
         self.beam(&lat, 0..n, BOS_EOS)
             .into_iter()
@@ -669,14 +678,16 @@ struct Analysis {
 /// （「UI」「3.14」「foo_bar」「user@example.com」）。半角の空白は、前が半角の英数字か記号で、
 /// 後ろも半角の英数字か記号、または入力の末尾のときに入れる（「Hello World」は1語。
 /// 「Hello 」と打った時点でも区切らず、続けて英字を打っても区切りが出たり消えたりしない。
-/// 「これは pen です」の空白は語に含めない）
-fn in_ascii_run(chars: &[char], i: usize) -> bool {
+/// 「これは pen です」の空白は語に含めない）。入力カーソル（`caret`）の直前まで続く空白も、
+/// 続きを打っている途中とみなして末尾と同じく入れる（「Hello, |にほんご」）
+fn in_ascii_run(chars: &[char], i: usize, caret: Option<usize>) -> bool {
     if chars[i] != ' ' {
         return chars[i].is_ascii_graphic();
     }
     let graphic = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_graphic());
     let next = chars[i..].iter().find(|&&c| c != ' ');
-    graphic(chars[..i].iter().rev().find(|&&c| c != ' ')) && (next.is_none() || graphic(next))
+    let typing = caret.is_some_and(|p| chars.get(i..p).is_some_and(|s| !s.is_empty() && s.iter().all(|&c| c == ' ')));
+    graphic(chars[..i].iter().rev().find(|&&c| c != ' ')) && (typing || next.is_none() || graphic(next))
 }
 
 /// 数として扱う並びか。数字と、数字に挟まれた「.」「,」だけからなる（「1000」「3.14」「1,000」）
@@ -951,9 +962,9 @@ mod tests {
     fn resegments_only_inside_range() {
         let e = engine();
         // 0..4 は1文節に固定し、4..10 だけ自動で区切る
-        let c = e.resegment("わたしははしをわたる", &[4], 4..10, &UserData::default());
+        let c = e.resegment("わたしははしをわたる", &[4], 4..10, 10, &UserData::default());
         assert_eq!(view(&c), [(0, 4, "私は"), (4, 7, "橋を"), (7, 10, "渡る")]);
-        let c = e.resegment("わたしははしをわたる", &[2], 4..10, &UserData::default());
+        let c = e.resegment("わたしははしをわたる", &[2], 4..10, 10, &UserData::default());
         assert_eq!(c.segments[0].end, 2);
     }
 
@@ -1022,6 +1033,26 @@ mod tests {
         // 数字と記号の並びのうち、数でないもの（「10:30」）は数の品詞にしない。数は今までどおり
         let c = e.convert("10:30", &UserData::default());
         assert_eq!(c.segments.len(), 1);
+    }
+
+    #[test]
+    fn keeps_space_before_caret_in_ascii_run() {
+        let e = engine();
+        let readings = |text: &str, boundaries: &[usize], caret: usize| -> Vec<String> {
+            let n = text.chars().count();
+            let c = e.resegment(text, boundaries, 0..n, caret, &UserData::default());
+            c.segments.iter().map(|s| s.reading.clone()).collect()
+        };
+        // 後ろに日本語があっても、半角の並びに続けて打った空白で文節を分けない
+        assert_eq!(readings("Hello,わたる", &[6], 6)[0], "Hello,");
+        assert_eq!(readings("Hello, わたる", &[7], 7), ["Hello, ", "わたる"]);
+        assert_eq!(readings("Hello,  わたる", &[8], 8), ["Hello,  ", "わたる"]);
+        assert_eq!(readings("Hello, wわたる", &[8], 8), ["Hello, w", "わたる"]);
+        // 入力カーソルが離れていれば、今までどおり空白だけで1文節
+        assert_eq!(readings("Hello, わたる", &[7], 10), ["Hello,", " ", "わたる"]);
+        assert_eq!(readings("Hello, わたる", &[7], 0), ["Hello,", " ", "わたる"]);
+        // 日本語に続く空白は含めない
+        assert_eq!(readings("わたる わたる", &[], 4), ["わたる", " ", "わたる"]);
     }
 
     #[test]

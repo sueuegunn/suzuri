@@ -336,7 +336,7 @@ export default function App() {
     const rightIntact = removed > 0 && inserted === 0 && boundariesOf(old.segments).includes(pos + removed);
     const fences = punctuationFences(next.kana, boundaries);
     const [start, end] = retypeRange(boundaries, pinned, pos, pos + inserted, n, fixed, fences, rightIntact);
-    run(next.kana, segments, engine.resegment(next.kana, boundaries, start, end));
+    run(next.kana, segments, engine.resegment(next.kana, boundaries, start, end, pos + inserted));
   };
 
   /**

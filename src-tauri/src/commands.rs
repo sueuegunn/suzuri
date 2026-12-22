@@ -114,9 +114,10 @@ pub fn resegment(
     boundaries: Vec<usize>,
     start: usize,
     end: usize,
+    caret: usize,
 ) -> Vec<SegmentDto> {
     let user = state.user.lock().unwrap();
-    to_dto(state.engine.resegment(&reading, &boundaries, start..end, &user))
+    to_dto(state.engine.resegment(&reading, &boundaries, start..end, caret, &user))
 }
 
 /// `ranges` のそれぞれの内側だけ自動で区切り直す（右ドラッグで選んだ範囲を1文節にしたとき）
