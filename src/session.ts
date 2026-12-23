@@ -313,7 +313,7 @@ export function besideLineBreak(kana: string, gap: number): boolean {
 }
 
 /**
- * キーで消すピンの番号。入力カーソルのある文節の右端のピンで、入力カーソルがピンの位置にあればそのピン。
+ * キーで動かすピンの番号。入力カーソルのある文節の右端のピンで、入力カーソルがピンの位置にあればそのピン。
  * 右端にピンがなければ（最後の文節・行の最後の文節）左端のピン。どちらもなければ null
  */
 export function pinForKey(kana: string, boundaries: number[], caret: number): number | null {
