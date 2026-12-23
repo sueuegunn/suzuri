@@ -694,7 +694,7 @@ export default function App() {
   };
 
   /**
-   * 区切りを決めるキー（Ctrl+Space）。範囲を選んでいれば1文節にまとめる。
+   * 区切りを決めるキー（Ctrl+↓）。範囲を選んでいれば1文節にまとめる。
    * 選んでいなければ、入力カーソルの位置のピンを消すか、なければ足す
    */
   const pinKey = () => {
@@ -1303,7 +1303,7 @@ export default function App() {
       // 文節の区切りの操作。Windows は Ctrl、macOS は Cmd
       if ((IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && !e.isComposing) {
         const dir = e.code === "ArrowLeft" ? -1 : e.code === "ArrowRight" ? 1 : null;
-        if (dir !== null || e.code === "Space") {
+        if (dir !== null || e.code === "ArrowDown") {
           if (dir !== null) handlers.current.movePinKey(dir);
           // 押し続けても、足す・消すを繰り返さない
           else if (!e.repeat) handlers.current.pinKey();
