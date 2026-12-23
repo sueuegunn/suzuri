@@ -714,8 +714,9 @@ export default function App() {
   };
 
   /**
-   * ピンを消すキー（Ctrl+↑）。範囲を選んでいれば、その内側のピンをすべて消す。選んでいなければ Ctrl+←→で動かすのと
-   * 同じピンを消し、入力カーソルをその位置に移す（消しすぎても、続けて Ctrl+↓ で戻せるように）
+   * ピンを消すキー（Ctrl+↑）。範囲を選んでいれば、その内側のピンをすべて消す。選んでいなければ、
+   * 入力カーソルのある文節の右端（なければ左端）のピンを消し、入力カーソルをその位置に移す
+   * （消しすぎても、続けて Ctrl+↓ で戻せるように）
    */
   const removePinKey = () => {
     typeLetter("");
@@ -738,14 +739,16 @@ export default function App() {
     );
   };
 
-  /** ピンを1文字動かすキー（Ctrl+←→）。続けて押すと同じピンが動くよう、入力カーソルもピンの位置に移す */
+  /**
+   * 入力カーソルの位置にあるピンを1文字動かすキー（Ctrl+←→）。ピンの位置にいなければ何もしない。
+   * 続けて押すと同じピンが動くよう、入力カーソルもピンと一緒に動かす
+   */
   const movePinKey = (dir: -1 | 1) => {
-    typeLetter("");
     const s = sessionRef.current;
-    if (!s.segments) return;
+    if (!s.segments || s.pending !== "" || besideLineBreak(s.kana, s.caret)) return;
     const bs = currentBoundaries(s.segments);
-    const pin = pinForKey(s.kana, bs, s.caret);
-    if (pin === null) return;
+    const pin = bs.indexOf(s.caret);
+    if (pin < 0) return;
     const from = bs[pin];
     const to = clampPin(bs, pin, from + dir, length(s.kana)) ?? from;
     moveCaret(() => to);
