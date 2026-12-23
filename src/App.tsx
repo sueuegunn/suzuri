@@ -14,6 +14,7 @@ import {
   type UserWord,
 } from "./engine";
 import { applyFunctionKey, isFunctionKey, type FunctionKey } from "./kana";
+import { heldSegment, isLineBreak, wrappedLineStart } from "./lines";
 import { flush } from "./romaji";
 import { CorrectionTracker, type KeyKind, type Left } from "./typingStats";
 import {
@@ -65,6 +66,11 @@ const REGISTERED_AFTER = "」を登録しました。左クリックでキャン
 type Notice = { id: number; text: string; word: UserWord | null };
 /** ドラッグ中に端を越えて反対側へ移したあと、これだけの間は次を移さない。移す前の位置のイベントが遅れて届き、戻されないようにする */
 const WRAP_COOLDOWN_MS = 100;
+/**
+ * 打っている行が折り返しで次の行に移ったら、打ち終えてからこれだけの間は、前の行に収まるようになっても戻さない。
+ * 打つたびに変換で幅が変わり、前の行と次の行を行き来してちらつくため
+ */
+const LINE_HOLD_MS = 1000;
 /** 候補一覧に並べる数 */
 const CANDIDATE_LIST_SIZE = 9;
 
@@ -189,6 +195,11 @@ export default function App() {
     registerSelRef.current = r;
     setRegisterSelState(r);
   };
+  /** 打っている間、手前で行を改めたままにする文字位置（なければ null）。holding の間だけ描画に使う */
+  const heldLineRef = useRef<number | null>(null);
+  const holdingRef = useRef(false);
+  const holdTimer = useRef<number | undefined>(undefined);
+  const [, setLayoutRun] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
   const noticeId = useRef(0);
@@ -895,6 +906,36 @@ export default function App() {
     return e.clientX < r.left + r.width / 2 ? pos : pos + 1;
   };
 
+  /** 文節ごとの箱の上端。改行の文節は null */
+  const segmentTops = (segs: Segment[]) =>
+    segs.map((_, i) => bodyRef.current?.querySelector<HTMLElement>(`.seg-block[data-seg="${i}"]`)?.offsetTop ?? null);
+
+  const measureLine = () => {
+    const s = sessionRef.current;
+    heldLineRef.current = s.segments ? wrappedLineStart(s.segments, segmentTops(s.segments), s.caret) : null;
+  };
+
+  /** 行の保持をやめ、ふつうの折り返しに戻す */
+  const releaseLine = () => {
+    window.clearTimeout(holdTimer.current);
+    holdingRef.current = false;
+    heldLineRef.current = null;
+    setLayoutRun((n) => n + 1);
+  };
+
+  /** キーを打つ直前に呼ぶ。今の折り返しを覚え、打ち終えて LINE_HOLD_MS たつまで保つ */
+  const holdLine = () => {
+    if (!holdingRef.current) measureLine();
+    holdingRef.current = true;
+    window.clearTimeout(holdTimer.current);
+    holdTimer.current = window.setTimeout(releaseLine, LINE_HOLD_MS);
+  };
+
+  // 打っている間に折り返しが変わったら（次の行に移ったら）、そこを覚え直す
+  useLayoutEffect(() => {
+    if (holdingRef.current) measureLine();
+  }, [session.kana, session.segments]);
+
   // 打ったり入力カーソルを動かしたりしたら、入力カーソルのある文節の箱（候補の行まで）を見える範囲に入れる。
   // 長い文で最後の行が隠れたままにならないように。変換結果は打鍵より後に届くので、文節が変わったときにも合わせ直す。
   // 候補をホイールで替えただけでは動かさない（スクロールして選んでいる文節から引き戻さない）
@@ -979,6 +1020,8 @@ export default function App() {
     acceptSuggestion,
     dismissSuggestion,
     stepHistory,
+    holdLine,
+    releaseLine,
   });
   handlers.current = {
     type,
@@ -998,6 +1041,8 @@ export default function App() {
     acceptSuggestion,
     dismissSuggestion,
     stepHistory,
+    holdLine,
+    releaseLine,
   };
 
   useEffect(() => {
@@ -1011,6 +1056,7 @@ export default function App() {
         setShown(true);
       });
       update(emptySession);
+      handlers.current.releaseLine();
       browseRef.current = null;
       // 設定で件数を変えたり消したりしていることがあるので、呼び出されるたびに読み直す
       inputHistory
@@ -1041,6 +1087,7 @@ export default function App() {
         counts.set(e.code, (counts.get(e.code) ?? 0) + 1);
       }
       const before = leftOf(sessionRef.current);
+      if (!MODIFIER_KEYS.has(e.key)) handlers.current.holdLine();
       handleKey(e);
       // 修飾キーだけを押したとき（大文字を打つための Shift など）は、打ち直しの追跡を切らない
       if (MODIFIER_KEYS.has(e.key)) return;
@@ -1304,6 +1351,7 @@ export default function App() {
 
   const segments = session.segments;
   const ghost = suggestionGhost(session, suggestion);
+  const heldIndex = segments && holdingRef.current ? heldSegment(segments, heldLineRef.current) : null;
   return (
     <div className={"frame" + (shown ? "" : " concealed")}>
       <ResizeHandles />
@@ -1346,7 +1394,7 @@ export default function App() {
                     {/* 改行の前後は行が変わるので区切りは明らか。ピンは出さない（区切りとしては残る） */}
                     {i > 0 && !isLineBreak(segments[i - 1]) && !isLineBreak(seg) && (
                       <span
-                        className={"pin" + (drag?.pin === i - 1 ? " dragging" : "")}
+                        className={"pin" + (drag?.pin === i - 1 ? " dragging" : "") + (heldIndex === i ? " line-end" : "")}
                         title="ドラッグで区切りを移動、右クリックで削除、右ドラッグで1文節にまとめる"
                         onPointerDown={(e) => {
                           if (e.button === 0 && !(IS_MAC && e.ctrlKey)) {
@@ -1358,6 +1406,7 @@ export default function App() {
                         onPointerUp={(e) => onPinUp(i - 1, e)}
                       />
                     )}
+                    {heldIndex === i && <br />}
                     {isLineBreak(seg) ? (
                       // 改行は箱に入れず、そのまま行を改める
                       chars(seg.reading, seg.start, i === segments.length - 1)
@@ -1581,11 +1630,6 @@ function suggestionGhost(s: Session, sg: SuggestionFor | null) {
     .join("");
   if (shown.surface.startsWith(typed)) return { rest: shown.surface.slice(typed.length), replace: null, hideFrom: null };
   return { rest: null, replace: shown.surface, hideFrom: from };
-}
-
-/** 改行だけの文節か。改行は空白と同じく、それだけで1文節になる */
-function isLineBreak(seg: Segment) {
-  return seg.reading === "\n";
 }
 
 /** 案内の項目の区切り */

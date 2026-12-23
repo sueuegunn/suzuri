@@ -296,6 +296,12 @@ body {
   touch-action: none;
 }
 
+/* 打っている間、手前で行を改めたままにしている文節のピン。前の行が埋まっていてもピンだけが次の行に落ちて
+   空の行ができないよう、幅の分を負の余白で打ち消す */
+.pin.line-end {
+  margin-right: -17px;
+}
+
 .pin::before {
   /* ピンの頭 */
   content: "";
