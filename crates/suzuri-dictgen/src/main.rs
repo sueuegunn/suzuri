@@ -1,10 +1,14 @@
 //! Mozc の OSS 辞書を取得し、スズリのバイナリ辞書に変換する。
+//! あわせて chiVe の単語ベクトルを取得し、話題による候補の選び直しに使う形に縮める。
 //!
 //! 使い方: `cargo run -p suzuri-dictgen --release [-- 出力先ディレクトリ]`
 //!
 //! 取得するのは固定したコミットのファイルだけで、ハッシュ値を照合してから使う。
-//! 取得したファイルは `.cache/mozc/<コミット>/` に置き、2回目以降は通信しない。
+//! 取得したファイルは `.cache/` に置き、2回目以降は通信しない。
 
+mod topic;
+
+use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::io;
@@ -13,6 +17,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use suzuri_engine::UserPos;
+use suzuri_engine::topic::TopicVectors;
 use suzuri_engine::dict::{Dictionary, DictionaryBuilder, RawEntry};
 
 /// ユーザー辞書の品詞に使う Mozc の品詞
@@ -91,9 +96,11 @@ fn main() -> Result<()> {
     let segmenter = format!("{SEGMENTER_OVERRIDES}{}", read("src/data/rules/segmenter.def")?);
     apply_segmenter(&mut builder, &segmenter, &pos)?;
     let mut count = 0;
+    let mut surfaces = HashSet::new();
     for i in 0..10 {
         let text = read(&format!("src/data/dictionary_oss/dictionary{i:02}.txt"))?;
         for entry in parse_dictionary(&text)? {
+            surfaces.insert(entry.surface.clone());
             builder.add_entry(entry);
             count += 1;
         }
@@ -109,20 +116,28 @@ fn main() -> Result<()> {
     Dictionary::from_bytes(bytes.clone())?;
     fs::create_dir_all(&out_dir)?;
     fs::write(out_dir.join("suzuri.dict"), &bytes)?;
+    let (vectors, chive_license) = topic::build(&root.join(".cache/chive"), &surfaces)?;
+    TopicVectors::from_bytes(vectors.clone())?;
+    fs::write(out_dir.join("suzuri.topic"), &vectors)?;
     fs::write(
         out_dir.join("THIRD_PARTY_LICENSES.txt"),
         format!(
             "スズリの辞書は Mozc（https://github.com/google/mozc, コミット {MOZC_COMMIT}）の OSS 辞書から生成しています。\n\n\
-             ===== Mozc LICENSE =====\n\n{}\n\n===== Mozc dictionary_oss/README.txt =====\n\n{}",
+             ===== Mozc LICENSE =====\n\n{}\n\n===== Mozc dictionary_oss/README.txt =====\n\n{}\n\n\
+             文の話題を判断する単語ベクトルは chiVe v1.3 mc90（https://github.com/WorksApplications/chiVe）から、\
+             次元と語を減らして生成しています。\n\
+             Copyright (c) 2024 Works Applications Co., Ltd. All rights reserved.\n\n\
+             ===== chiVe LICENSE =====\n\n{chive_license}",
             read("LICENSE")?,
             read("src/data/dictionary_oss/README.txt")?
         ),
     )?;
     println!(
-        "{} 語、品詞 {} 個、{:.1} MB を {} に書き出しました",
+        "{} 語、品詞 {} 個、{:.1} MB と、単語ベクトル {:.1} MB を {} に書き出しました",
         count,
         pos_count,
         bytes.len() as f64 / 1_048_576.0,
+        vectors.len() as f64 / 1_048_576.0,
         out_dir.display()
     );
     Ok(())

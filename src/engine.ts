@@ -38,6 +38,9 @@ export const userDictionary = {
   registerSegment: (reading: string, surface: string) => invoke<UserWord>("register_segment", { reading, surface }),
 };
 
+/** 話題で選び直す文節。keep は手がかりにだけ使い、選び直さない */
+export type TopicSegment = { reading: string; surface: string; candidates: string[]; keep: boolean };
+
 export const engine = {
   convert: (reading: string) => invoke<EngineSegment[]>("convert", { reading }),
   /** 打っている語の続きを1つ探す。starts は語が始まりうる位置（最後の文節とその1つ前の文節の先頭） */
@@ -50,6 +53,8 @@ export const engine = {
   /** ranges のそれぞれ [start, end) の内側だけ自動で区切り直す */
   resegmentRanges: (reading: string, boundaries: number[], ranges: [number, number][]) =>
     invoke<EngineSegment[]>("resegment_ranges", { reading, boundaries, ranges }),
+  /** 文全体の話題に合う候補を選ぶ。文節ごとに、変えるなら候補の表記、変えないなら null */
+  chooseByTopic: (segments: TopicSegment[]) => invoke<(string | null)[]>("choose_by_topic", { segments }),
   commit: (text: string, segments: Committed[], paste: boolean) =>
     invoke<void>("commit", { text, segments, paste }),
   /** 閉じる。returnFocus なら呼び出し元にフォーカスを戻す（Esc のとき。枠外クリックではクリックした先に任せる） */

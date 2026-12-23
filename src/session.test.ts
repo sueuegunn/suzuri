@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyTopic,
   carrySelections,
+  choose,
+  chosenByUser,
+  wasFirst,
   clampPin,
   emptySession,
   historyEntries,
@@ -13,6 +17,7 @@ import {
   shiftSegments,
   splice,
   typeRomaji,
+  type Segment,
 } from "./session";
 
 describe("shiftBoundaries", () => {
@@ -248,5 +253,49 @@ describe("historyEntries", () => {
       ["いぬ", null],
       ["ねこ", null],
     ]);
+  });
+});
+
+describe("話題による選び直し", () => {
+  const seg = (start: number, reading: string, candidates: string[], selected = 0): Segment => ({
+    start,
+    end: start + reading.length,
+    reading,
+    candidates,
+    selected,
+  });
+  const base = [seg(0, "えきたいは", ["液体は"]), seg(5, "さんせい", ["賛成", "酸性", "産生"])];
+  it("選んだ候補を反映し、変えないなら第1候補に戻す", () => {
+    const once = applyTopic(base, base, [null, "酸性"]);
+    expect(once.changed).toEqual([1]);
+    expect(once.segments[1]).toMatchObject({ selected: 1, by: "topic" });
+    const back = applyTopic(once.segments, base, [null, null]);
+    expect(back.changed).toEqual([1]);
+    expect(back.segments[1].selected).toBe(0);
+    expect(back.segments[1].by).toBeUndefined();
+  });
+  it("ユーザーが選んだ文節は、第1候補に戻したものも変えない", () => {
+    const user = [base[0], choose(base[1], base[1].candidates, 0)];
+    expect(applyTopic(user, base, [null, "酸性"]).changed).toEqual([]);
+    const other = [base[0], seg(5, "さんせい", ["賛成", "酸性", "産生"], 2)];
+    expect(applyTopic(other, base, [null, "酸性"]).changed).toEqual([]);
+  });
+  it("問い合わせている間に範囲や読みが変わった文節は変えない", () => {
+    expect(applyTopic([base[0], seg(5, "さんせいだ", ["賛成だ", "酸性だ"])], base, [null, "酸性"]).changed).toEqual([]);
+  });
+  it("変換し直しても、選んだ人と候補を引き継ぐ", () => {
+    const plain = base.map(({ selected: _, ...s }) => s);
+    const topic = applyTopic(base, base, [null, "酸性"]).segments;
+    expect(carrySelections(topic, plain)[1]).toMatchObject({ selected: 1, by: "topic" });
+    const user = [base[0], choose(base[1], base[1].candidates, 0)];
+    expect(chosenByUser(carrySelections(user, plain)[1])).toBe(true);
+  });
+  it("自動で選んだ候補は学習せず、直したら学習する", () => {
+    const topic = applyTopic(base, base, [null, "酸性"]).segments[1];
+    expect(wasFirst(topic)).toBe(true);
+    expect(wasFirst(choose(topic, topic.candidates, 0))).toBe(false);
+    expect(wasFirst(choose(topic, topic.candidates, 2))).toBe(false);
+    expect(wasFirst(base[1])).toBe(true);
+    expect(wasFirst(choose(base[1], base[1].candidates, 1))).toBe(false);
   });
 });

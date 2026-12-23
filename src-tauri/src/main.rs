@@ -14,6 +14,7 @@ mod user_store;
 use std::sync::{Arc, Mutex};
 
 use suzuri_engine::dict::Dictionary;
+use suzuri_engine::topic::TopicVectors;
 use suzuri_engine::{Engine, UserData};
 use tauri::{Emitter, Manager};
 use tauri::menu::{Menu, MenuItem};
@@ -86,6 +87,12 @@ fn main() {
                     dict_path.display()
                 )
             })?;
+            let mut engine = Engine::new(dict);
+            // 単語ベクトルは候補を選び直すためだけに使うので、読めなくても変換は続ける
+            match TopicVectors::open(&app.path().resolve("suzuri.topic", BaseDirectory::Resource)?) {
+                Ok(vectors) => engine = engine.with_topic(vectors),
+                Err(e) => eprintln!("{e}。話題による候補の選び直しは行いません"),
+            }
             let data_dir = app.path().app_data_dir()?;
             let paths = user_store::Paths {
                 history: data_dir.join("history.tsv"),
@@ -101,7 +108,7 @@ fn main() {
             let input_history =
                 input_history::InputHistory::load(data_dir.join("input_history.json"), settings.get().input_history_size.0);
             app.manage(AppState {
-                engine: Engine::new(dict),
+                engine,
                 user,
                 saver,
                 caller: Mutex::new(None),
@@ -160,6 +167,7 @@ fn main() {
             commands::convert,
             commands::convert_with_boundaries,
             commands::resegment,
+            commands::choose_by_topic,
             commands::resegment_ranges,
             commands::commit,
             commands::cancel,

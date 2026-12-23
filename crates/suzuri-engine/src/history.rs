@@ -79,7 +79,7 @@ impl UserHistory {
         }
     }
 
-    fn contains(&self, reading: &str, surface: &str) -> bool {
+    pub(crate) fn contains(&self, reading: &str, surface: &str) -> bool {
         self.entries
             .get(reading)
             .is_some_and(|v| v.iter().any(|(s, _)| s == surface))

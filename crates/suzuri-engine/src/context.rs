@@ -126,6 +126,14 @@ impl ContextHistory {
         self.len = self.entries.values().map(|m| m.values().map(Vec::len).sum::<usize>()).sum();
     }
 
+    /// この読みで、直前の自立語か前に出た自立語を文脈として覚えた表記があるか（`rank` が候補を動かすか）
+    pub(crate) fn knows(&self, reading: &str, adjacent: Option<&str>, topics: &[String]) -> bool {
+        self.entries.get(reading).is_some_and(|map| {
+            adjacent.is_some_and(|a| map.contains_key(&(ContextKind::Adjacent, a.to_owned())))
+                || topics.iter().any(|t| map.contains_key(&(ContextKind::Topic, t.clone())))
+        })
+    }
+
     /// 文脈で覚えた表記を候補の先頭へ移す。直前の自立語で覚えたものを一番前に、
     /// その次に前に出た自立語で覚えたものを置く。それぞれの中では新しく使った順
     pub fn rank(&self, reading: &str, adjacent: Option<&str>, topics: &[String], candidates: &mut Vec<String>) {

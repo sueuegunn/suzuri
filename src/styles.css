@@ -189,6 +189,20 @@ body {
   background: var(--active);
 }
 
+/* 話題で候補を自動で選び直した文節。変わったことに気づけるよう、一度だけ光らせる */
+.seg-candidate.topic-changed {
+  animation: topic-flash 1.2s ease-out;
+}
+
+@keyframes topic-flash {
+  from {
+    background: var(--accent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
 .char {
   cursor: text;
 }

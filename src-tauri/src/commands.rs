@@ -4,6 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use suzuri_engine::topic::TopicSegment;
 use suzuri_engine::context::ContextHistory;
 use suzuri_engine::history::UserHistory;
 use suzuri_engine::learned::LearnedWords;
@@ -70,6 +71,31 @@ fn to_dto(c: Conversion) -> Vec<SegmentDto> {
             candidates: s.candidates,
         })
         .collect()
+}
+
+/// 話題で選び直す文節（画面とのやりとり用）
+#[derive(Deserialize)]
+pub struct TopicSegmentDto {
+    reading: String,
+    surface: String,
+    candidates: Vec<String>,
+    keep: bool,
+}
+
+/// 文全体の話題に合う候補を選ぶ。文節ごとに、変えるなら選んだ候補、変えないなら None
+#[tauri::command(async)]
+pub fn choose_by_topic(state: State<'_, AppState>, segments: Vec<TopicSegmentDto>) -> Vec<Option<String>> {
+    let segments: Vec<TopicSegment> = segments
+        .into_iter()
+        .map(|s| TopicSegment {
+            reading: s.reading,
+            surface: s.surface,
+            candidates: s.candidates,
+            keep: s.keep,
+        })
+        .collect();
+    let user = state.user.lock().unwrap();
+    state.engine.choose_by_topic(&segments, &user)
 }
 
 /// 続きの候補（画面とのやりとり用）

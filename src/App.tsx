@@ -14,13 +14,16 @@ import {
   type UserWord,
 } from "./engine";
 import { applyFunctionKey, isFunctionKey, type FunctionKey } from "./kana";
-import { heldSegment, isLineBreak, wrappedLineStart } from "./lines";
+import { caretSegment, countRows, heldSegment, isLineBreak, stepTopicRow, wrappedLineStart } from "./lines";
 import { flush } from "./romaji";
 import { CorrectionTracker, type KeyKind, type Left } from "./typingStats";
 import {
   addRomaji,
+  applyTopic,
   boundariesOf,
   carrySelections,
+  choose,
+  chosenByUser,
   clampPin,
   emptySession,
   historyEntries,
@@ -38,6 +41,7 @@ import {
   shiftRomaji,
   splice,
   typeRomaji,
+  wasFirst,
   type EngineSegment,
   type Segment,
   type Session,
@@ -71,6 +75,8 @@ const WRAP_COOLDOWN_MS = 100;
  * 打つたびに変換で幅が変わり、前の行と次の行を行き来してちらつくため
  */
 const LINE_HOLD_MS = 1000;
+/** 話題で候補を選び直した文節を光らせておく時間（styles.css の topic-flash と合わせる） */
+const TOPIC_FLASH_MS = 1200;
 /** 候補一覧に並べる数 */
 const CANDIDATE_LIST_SIZE = 9;
 
@@ -200,6 +206,14 @@ export default function App() {
   const holdingRef = useRef(false);
   const holdTimer = useRef<number | undefined>(undefined);
   const [, setLayoutRun] = useState(0);
+  /** 次に話題で候補を選び直す行。入ったら topicDueRef を立て、変換結果がそろったところで行う */
+  const topicRowRef = useRef(3);
+  const topicDueRef = useRef(false);
+  /** エンジンから届いた文節。打った直後にずらしただけの文節と見分ける */
+  const convertedRef = useRef<Segment[] | null>(null);
+  /** 話題で選び直したばかりで、光らせている文節（「先頭:末尾」） */
+  const [topicFlash, setTopicFlash] = useState<string[]>([]);
+  const topicFlashTimer = useRef<number | undefined>(undefined);
   const [notice, setNotice] = useState<Notice | null>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
   const noticeId = useRef(0);
@@ -256,7 +270,11 @@ export default function App() {
     const segments = await call;
     const cur = sessionRef.current;
     if (id !== requestRef.current || cur.kana !== reading) return;
-    update({ ...cur, segments: adjust(carrySelections(previous, segments, shift)) });
+    // 待っている間に候補が選ばれていることがあるので、位置が変わらないなら今の文節から引き継ぐ
+    const from = previous && !shift ? cur.segments : previous;
+    const next = adjust(carrySelections(from, segments, shift));
+    convertedRef.current = next;
+    update({ ...cur, segments: next });
   };
 
   /**
@@ -308,7 +326,7 @@ export default function App() {
     const segments = (s.segments ?? []).map((seg) => ({
       reading: seg.reading,
       surface: seg.candidates[seg.selected],
-      wasFirst: seg.selected === 0,
+      wasFirst: wasFirst(seg),
       // 手で置いたピンに接する文節は、区切りの学習で覚える
       manual: s.pinned.includes(seg.start) || s.pinned.includes(seg.end),
     }));
@@ -343,7 +361,7 @@ export default function App() {
     next = { ...next, pinned, segments };
     update(next);
     // 候補を選んだ文節は区切り直さず、選んだ候補を保つ
-    const fixed = segments.filter((seg) => seg.selected !== 0).flatMap((seg) => [seg.start, seg.end]);
+    const fixed = segments.filter((seg) => seg.selected !== 0 && chosenByUser(seg)).flatMap((seg) => [seg.start, seg.end]);
     // 消した文字のすぐ後ろが元から文節の切れ目なら、右の文節はそのまま残す
     const rightIntact = removed > 0 && inserted === 0 && boundariesOf(old.segments).includes(pos + removed);
     const fences = punctuationFences(next.kana, boundaries);
@@ -496,7 +514,7 @@ export default function App() {
     const found = seg.candidates.indexOf(surface);
     const candidates = found < 0 ? [...seg.candidates, surface] : seg.candidates;
     const selected = found < 0 ? candidates.length - 1 : found;
-    const segments = s.segments.map((x, i) => (i === index ? { ...x, candidates, selected } : x));
+    const segments = s.segments.map((x, i) => (i === index ? choose(x, candidates, selected) : x));
     update({ ...s, segments });
     setListFor(index);
   };
@@ -526,7 +544,7 @@ export default function App() {
         if (x.start !== seg.start || x.reading !== surface) return x;
         const found = x.candidates.indexOf(surface);
         const candidates = found < 0 ? [...x.candidates, surface] : x.candidates;
-        return { ...x, candidates, selected: found < 0 ? candidates.length - 1 : found };
+        return choose(x, candidates, found < 0 ? candidates.length - 1 : found);
       }),
     );
   };
@@ -598,7 +616,7 @@ export default function App() {
         if (x.start !== start || x.end !== end) return x;
         const found = x.candidates.indexOf(sg.surface);
         const candidates = found < 0 ? [...x.candidates, sg.surface] : x.candidates;
-        return { ...x, candidates, selected: found < 0 ? candidates.length - 1 : found };
+        return choose(x, candidates, found < 0 ? candidates.length - 1 : found);
       }),
     );
   };
@@ -794,7 +812,7 @@ export default function App() {
     const segments = s.segments.map((seg, i) => {
       if (i !== index) return seg;
       const n = seg.candidates.length;
-      return { ...seg, selected: (seg.selected + step + n) % n };
+      return choose(seg, seg.candidates, (seg.selected + step + n) % n);
     });
     update({ ...s, segments });
     // 一覧は文節からマウスが離れるまで出しておく
@@ -936,6 +954,53 @@ export default function App() {
     if (holdingRef.current) measureLine();
   }, [session.kana, session.segments]);
 
+  /**
+   * 文全体の話題に合う候補を選び直す。最後の文節と入力カーソルのある文節は打っている途中とみなし、
+   * 手がかりにだけ使って変えない。ユーザーが選んだ文節も変えない
+   */
+  const chooseByTopic = async (asked: Segment[], caret: number) => {
+    const typing = caretSegment(asked, caret);
+    const keep = asked.map((seg, i) => i === typing || i === asked.length - 1 || chosenByUser(seg));
+    const choices = await engine.chooseByTopic(
+      asked.map((seg, i) => ({
+        reading: seg.reading,
+        // 前に話題で選んだ文節は、もとの第1候補から選び直す
+        surface: seg.candidates[keep[i] ? seg.selected : 0],
+        candidates: seg.candidates,
+        keep: keep[i],
+      })),
+    );
+    const s = sessionRef.current;
+    if (closedRef.current || !s.segments) return;
+    const targets = asked.filter((_, i) => !keep[i]);
+    const { segments, changed } = applyTopic(s.segments, targets, choices.filter((_, i) => !keep[i]));
+    if (changed.length === 0) return;
+    if (convertedRef.current === s.segments) convertedRef.current = segments;
+    update({ ...s, segments });
+    setTopicFlash(changed.map((i) => `${segments[i].start}:${segments[i].end}`));
+    window.clearTimeout(topicFlashTimer.current);
+    topicFlashTimer.current = window.setTimeout(() => setTopicFlash([]), TOPIC_FLASH_MS);
+  };
+
+  // 打っていて3・5・7…行目に入ったら、話題で候補を選び直す。区切りが決まるよう、変換結果が届いてから行う
+  useLayoutEffect(() => {
+    const segs = session.segments;
+    const rows = segs ? countRows(segs, segmentTops(segs)) : 1;
+    const step = stepTopicRow(topicRowRef.current, rows);
+    // 履歴から出しただけの文は選び直さない。続きを打って次の行に入ったときから行う
+    if (browseRef.current?.shown.kana === session.kana) {
+      topicRowRef.current = step.next;
+      topicDueRef.current = false;
+      return;
+    }
+    if (step.run && !holdingRef.current) return;
+    topicRowRef.current = step.next;
+    if (step.run) topicDueRef.current = true;
+    if (!topicDueRef.current || !segs || segs !== convertedRef.current) return;
+    topicDueRef.current = false;
+    chooseByTopic(segs, session.caret).catch((e) => console.error(e));
+  }, [session.kana, session.segments]);
+
   // 打ったり入力カーソルを動かしたりしたら、入力カーソルのある文節の箱（候補の行まで）を見える範囲に入れる。
   // 長い文で最後の行が隠れたままにならないように。変換結果は打鍵より後に届くので、文節が変わったときにも合わせ直す。
   // 候補をホイールで替えただけでは動かさない（スクロールして選んでいる文節から引き戻さない）
@@ -1057,6 +1122,9 @@ export default function App() {
       });
       update(emptySession);
       handlers.current.releaseLine();
+      topicRowRef.current = 3;
+      topicDueRef.current = false;
+      setTopicFlash([]);
       browseRef.current = null;
       // 設定で件数を変えたり消したりしていることがあるので、呼び出されるたびに読み直す
       inputHistory
@@ -1277,7 +1345,8 @@ export default function App() {
 
   /** 候補の行に、候補一覧を出している印と、登録しようとしている印を付ける。マウスが乗っている行の強調は CSS の :hover で行う */
   const candidateClass = (i: number) =>
-    "seg seg-candidate" + (listFor === i ? " active" : "") + (registering(i) ? " register-select" : "");
+    "seg seg-candidate" + (listFor === i ? " active" : "") + (registering(i) ? " register-select" : "") +
+    (topicFlash.length > 0 && segments && topicFlash.includes(`${segments[i].start}:${segments[i].end}`) ? " topic-changed" : "");
 
   /** i〜j 番目の文節（逆順でもよい）を、今の候補のままユーザー辞書に登録する */
   const registerSegments = async (i: number, j: number) => {

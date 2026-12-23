@@ -13,6 +13,7 @@ use crate::context::ContextKind;
 use crate::dict::Dictionary;
 use crate::history::Committed;
 use crate::kana::{ascii_variants, hiragana_to_katakana, symbol_variants};
+use crate::topic::TopicVectors;
 use crate::user_dict::fold_char;
 
 /// 文の切れ目になる句読点。前後の語と切り離して1文節にする
@@ -58,6 +59,8 @@ pub struct Engine {
     /// 半角数字の並びに付ける品詞。辞書で「0」を引いて得る（suzuri-dictgen が数として登録している）。
     /// 見つからなければ未知語の品詞を使う
     number_id: u16,
+    /// 話題で候補を選び直すための単語ベクトル。なければ選び直さない
+    topic: Option<TopicVectors>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,7 +109,21 @@ impl Lattice<'_> {
 impl Engine {
     pub fn new(dict: Dictionary) -> Self {
         let number_id = dict.lookup("0").first().map_or(dict.unknown_id(), |e| e.lid);
-        Engine { dict, number_id }
+        Engine {
+            dict,
+            number_id,
+            topic: None,
+        }
+    }
+
+    /// 話題で候補を選び直せるようにする
+    pub fn with_topic(mut self, vectors: TopicVectors) -> Self {
+        self.topic = Some(vectors);
+        self
+    }
+
+    pub(crate) fn topic(&self) -> Option<&TopicVectors> {
+        self.topic.as_ref()
     }
 
     pub fn dictionary(&self) -> &Dictionary {

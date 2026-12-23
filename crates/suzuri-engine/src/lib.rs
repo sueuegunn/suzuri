@@ -9,6 +9,7 @@ pub mod history;
 pub mod kana;
 pub mod learned;
 pub mod suggest;
+pub mod topic;
 pub mod user_dict;
 
 pub use convert::{CommitSegment, Conversion, Engine, Segment};

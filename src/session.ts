@@ -13,7 +13,55 @@ export type EngineSegment = {
 export type Segment = EngineSegment & {
   /** 選んでいる候補の番号 */
   selected: number;
+  /**
+   * 候補を選んだのは誰か。なければ、まだ誰も選んでいない（第1候補のまま）。
+   * user はユーザー（第1候補に戻した場合も含む）、topic は話題による自動の選び直し、
+   * override は話題で選び直した候補をユーザーが選び直したもの
+   */
+  by?: "user" | "topic" | "override";
 };
+
+/** 候補をユーザーが選んだ文節にする */
+export function choose(seg: Segment, candidates: string[], selected: number): Segment {
+  return { ...seg, candidates, selected, by: seg.by === "topic" || seg.by === "override" ? "override" : "user" };
+}
+
+/** ユーザーが候補を選んだ文節か。by のない古い入力の履歴では、第1候補でないものを選んだとみなす */
+export function chosenByUser(seg: Segment): boolean {
+  return seg.by === "user" || seg.by === "override" || (seg.selected !== 0 && seg.by !== "topic");
+}
+
+/**
+ * 学習で「第1候補のまま確定した」とみなすか。話題で自動で選んだ候補は、ユーザーが選んだものとしては覚えない。
+ * 自動で選んだ候補を第1候補に戻したときは、ユーザーが選んだものとして覚える
+ */
+export function wasFirst(seg: Segment): boolean {
+  return seg.by === "topic" || (seg.selected === 0 && seg.by !== "override");
+}
+
+/**
+ * 話題で選んだ候補を反映する。`asked` は問い合わせたときの文節、`choices` はその結果（変えないなら null）。
+ * 問い合わせている間に読みや範囲が変わった文節と、ユーザーが選んだ文節は変えない。
+ * 返す changed は、表記が変わった文節の番号
+ */
+export function applyTopic(
+  segments: Segment[],
+  asked: Segment[],
+  choices: (string | null)[],
+): { segments: Segment[]; changed: number[] } {
+  const found = new Map(asked.map((s, i) => [`${s.start}:${s.end}:${s.reading}`, i]));
+  const changed: number[] = [];
+  const next = segments.map((seg, k) => {
+    const i = found.get(`${seg.start}:${seg.end}:${seg.reading}`);
+    if (i === undefined || chosenByUser(seg)) return seg;
+    const choice = choices[i];
+    const selected = choice === null ? 0 : seg.candidates.indexOf(choice);
+    if (selected < 0 || selected === seg.selected) return seg;
+    changed.push(k);
+    return { ...seg, selected, by: selected === 0 ? undefined : ("topic" as const) };
+  });
+  return { segments: next, changed };
+}
 
 export type Session = {
   /** 確定したひらがな（読み） */
@@ -200,6 +248,7 @@ export function shiftPosition(x: number, pos: number, removed: number, inserted:
  * 範囲と読みが変わらない文節は、前に選んでいた表記を選んだままにする。
  * 第1候補のままだった文節は引き継がない。学習で候補の順が変わったとき（前の文節が変わって
  * 文脈つきの学習が効くなど）に、新しい第1候補ではなく前の第1候補が2番目以降として選ばれたまま残るため
+ * ユーザーが第1候補に選び直した文節は、選んだものとして引き継ぐ。
  * `shift` は前の文節の位置を新しい位置に読み替える関数（ひらがなを直したとき用）
  */
 export function carrySelections(
@@ -207,15 +256,16 @@ export function carrySelections(
   next: EngineSegment[],
   shift: (pos: number) => number = (p) => p,
 ): Segment[] {
-  const chosen = new Map<string, string>();
+  const chosen = new Map<string, { surface: string; by: Segment["by"] }>();
   for (const s of previous ?? []) {
-    if (s.selected === 0) continue;
-    chosen.set(`${shift(s.start)}:${shift(s.end)}:${s.reading}`, s.candidates[s.selected]);
+    if (s.selected === 0 && !s.by) continue;
+    chosen.set(`${shift(s.start)}:${shift(s.end)}:${s.reading}`, { surface: s.candidates[s.selected], by: s.by });
   }
   return next.map((s) => {
-    const surface = chosen.get(`${s.start}:${s.end}:${s.reading}`);
-    const index = surface === undefined ? -1 : s.candidates.indexOf(surface);
-    return { ...s, selected: Math.max(index, 0) };
+    const prev = chosen.get(`${s.start}:${s.end}:${s.reading}`);
+    const index = prev === undefined ? -1 : s.candidates.indexOf(prev.surface);
+    if (!prev?.by || index < 0 || (index === 0 && prev.by === "topic")) return { ...s, selected: Math.max(index, 0) };
+    return { ...s, selected: index, by: prev.by };
   });
 }
 

@@ -59,7 +59,7 @@ Rust（stable）と Node.js が必要です。
 
 ```sh
 npm install
-# Mozc の辞書を取得してバイナリ辞書を作る（初回のみ。取得元のコミットとハッシュ値は固定している）
+# Mozc の辞書と chiVe の単語ベクトル（約 560MB）を取得してバイナリ辞書を作る（初回のみ。取得元のコミットとハッシュ値は固定している）
 cargo run -p suzuri-dictgen --release
 # 開発モードで起動
 npx tauri dev
@@ -73,4 +73,4 @@ npx tauri build
 
 [MIT](LICENSE)
 
-辞書は [Mozc](https://github.com/google/mozc) の OSS 辞書から生成しています。辞書データはこのリポジトリには含めず、ビルド時に取得します。配布物には Mozc の辞書のライセンス表記（`THIRD_PARTY_LICENSES.txt`）を同梱します。
+文の話題の判断には [chiVe](https://github.com/WorksApplications/chiVe)（Apache License 2.0）の単語ベクトルを縮めて使っています。辞書は [Mozc](https://github.com/google/mozc) の OSS 辞書から生成しています。辞書データはこのリポジトリには含めず、ビルド時に取得します。配布物には Mozc の辞書のライセンス表記（`THIRD_PARTY_LICENSES.txt`）を同梱します。

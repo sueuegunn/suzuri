@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { caretSegment, heldSegment, wrappedLineStart } from "./lines";
+import { caretSegment, countRows, heldSegment, stepTopicRow, wrappedLineStart } from "./lines";
 
 /** 読みの並びから文節を作る */
 const segs = (...readings: string[]) => {
@@ -37,5 +37,27 @@ describe("行の保持", () => {
     expect(heldSegment(segs("はれ", "\n", "あめ"), 3)).toBeNull();
     expect(heldSegment(s, 12)).toBeNull();
     expect(heldSegment(s, null)).toBeNull();
+  });
+});
+
+describe("話題で選び直す行", () => {
+  it("折り返しと改行を数える", () => {
+    expect(countRows([], [])).toBe(1);
+    expect(countRows(segs("あ", "い", "う"), [0, 0, 50])).toBe(2);
+    expect(countRows(segs("あ", "\n", "い", "う"), [0, null, 50, 100])).toBe(3);
+    expect(countRows(segs("あ", "\n", "\n"), [0, null, null])).toBe(3);
+  });
+  it("3行目・5行目に入ったときに1度だけ選び直す", () => {
+    let next = 3;
+    const runs = [1, 2, 3, 3, 4, 3, 5, 4, 5, 8, 9].filter((rows) => {
+      const step = stepTopicRow(next, rows);
+      next = step.next;
+      return step.run;
+    });
+    expect(runs).toEqual([3, 5, 8, 9]);
+  });
+  it("大きく消したら、打ち直したときにもう一度選び直す", () => {
+    expect(stepTopicRow(5, 2)).toEqual({ run: false, next: 5 });
+    expect(stepTopicRow(5, 1)).toEqual({ run: false, next: 3 });
   });
 });

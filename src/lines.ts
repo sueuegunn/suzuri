@@ -33,3 +33,33 @@ export function heldSegment(segments: Span[], held: number | null): number | nul
   const i = segments.findIndex((s) => s.start <= held && held < s.end);
   return i <= 0 || isLineBreak(segments[i]) || isLineBreak(segments[i - 1]) ? null : i;
 }
+
+/** 今の入力が何行あるか（折り返しと改行を数える） */
+export function countRows(segments: Span[], tops: (number | null)[]): number {
+  let rows = 1;
+  let prev: number | null = null;
+  segments.forEach((seg, i) => {
+    if (isLineBreak(seg)) {
+      rows++;
+      prev = null;
+      return;
+    }
+    if (prev !== null && tops[i] !== prev) rows++;
+    prev = tops[i];
+  });
+  return rows;
+}
+
+/** 今 `rows` 行のとき、次に話題で候補を選び直す行。2行分打ち終えるたび（3・5・7…行目に入ったとき）に行う */
+export function nextTopicRow(rows: number): number {
+  return rows % 2 === 0 ? rows + 1 : rows + 2;
+}
+
+/**
+ * 行数が変わったときに、話題で選び直すか（run）と、その次に選び直す行（next）。
+ * 消して2行分より多く戻ったら、打ち直したときにもう一度選び直す。行の境目を行き来しただけでは繰り返さない
+ */
+export function stepTopicRow(next: number, rows: number): { run: boolean; next: number } {
+  if (rows >= next) return { run: true, next: nextTopicRow(rows) };
+  return { run: false, next: rows <= next - 4 ? nextTopicRow(rows) : next };
+}
