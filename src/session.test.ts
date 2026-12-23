@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   applyTopic,
+  besideLineBreak,
+  pinForKey,
+  selectedRange,
   engineOrder,
   carrySelections,
   choose,
@@ -254,6 +257,33 @@ describe("historyEntries", () => {
       ["いぬ", null],
       ["ねこ", null],
     ]);
+  });
+});
+
+describe("キーでの区切りの操作", () => {
+  it("入力カーソルのある文節の右端のピンを選び、最後の文節では左端のピンを選ぶ", () => {
+    const pin = (caret: number) => pinForKey("わたしはきょうがっこう", [4, 7], caret);
+    expect([0, 2, 4].map(pin)).toEqual([0, 0, 0]);
+    expect([5, 7].map(pin)).toEqual([1, 1]);
+    expect([8, 11].map(pin)).toEqual([1, 1]);
+    expect(pinForKey("わたしは", [], 2)).toBeNull();
+  });
+  it("改行の前後の区切りは選ばない", () => {
+    // あい｜うえ｜⏎｜かき｜くけ
+    const pin = (caret: number) => pinForKey("あいうえ\nかきくけ", [2, 4, 5, 7], caret);
+    expect([3, 4].map(pin)).toEqual([0, 0]);
+    expect([5, 6, 7, 9].map(pin)).toEqual([3, 3, 3, 3]);
+    expect(pinForKey("あ\nい", [1, 2], 3)).toBeNull();
+    expect([3, 4, 5, 6].map((g) => besideLineBreak("あいうえ\nかきくけ", g))).toEqual([false, true, true, false]);
+  });
+  it("選んだあとで読みか入力カーソルが変わったら、選択は終わる", () => {
+    const s = { ...emptySession, kana: "わたしは", caret: 1 };
+    const sel = { anchor: 3, caret: 1, kana: "わたしは" };
+    expect(selectedRange(s, sel)).toEqual({ from: 1, to: 3 });
+    expect(selectedRange({ ...s, caret: 2 }, sel)).toBeNull();
+    expect(selectedRange({ ...s, kana: "わたしも" }, sel)).toBeNull();
+    expect(selectedRange({ ...s, pending: "k" }, sel)).toBeNull();
+    expect(selectedRange(s, { ...sel, anchor: 1 })).toBeNull();
   });
 });
 

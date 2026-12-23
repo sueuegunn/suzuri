@@ -306,6 +306,35 @@ export function clampPin(boundaries: number[], index: number, target: number, n:
   return Math.min(hi, Math.max(lo, target));
 }
 
+/** 改行の前後の隙間か。区切りは必ずあり、ピンを出さず、動かしも消しもしない */
+export function besideLineBreak(kana: string, gap: number): boolean {
+  const chars = Array.from(kana);
+  return chars[gap - 1] === "\n" || chars[gap] === "\n";
+}
+
+/**
+ * キーで動かすピンの番号。入力カーソルのある文節の右端のピンで、入力カーソルがピンの位置にあればそのピン。
+ * 右端にピンがなければ（最後の文節・行の最後の文節）左端のピン。どちらもなければ null
+ */
+export function pinForKey(kana: string, boundaries: number[], caret: number): number | null {
+  const chars = Array.from(kana);
+  // 行の先頭では、改行の文節ではなく右の文節にいるとみなす
+  const lineHead = caret === 0 || chars[caret - 1] === "\n";
+  const right = boundaries.findIndex((b) => (lineHead ? b > caret : b >= caret));
+  const left = (right < 0 ? boundaries.length : right) - 1;
+  const movable = (i: number) => i >= 0 && !besideLineBreak(kana, boundaries[i]);
+  return movable(right) ? right : movable(left) ? left : null;
+}
+
+/** キーで選んでいる範囲。`caret` と `kana` は選んだときのもので、どちらかが変わったら選択は終わる */
+export type KeySelection = { anchor: number; caret: number; kana: string };
+
+/** 今も効いている選択の範囲。なければ null */
+export function selectedRange(s: Session, sel: KeySelection | null): { from: number; to: number } | null {
+  if (!sel || sel.kana !== s.kana || sel.caret !== s.caret || s.pending !== "" || sel.anchor === sel.caret) return null;
+  return { from: Math.min(sel.anchor, sel.caret), to: Math.max(sel.anchor, sel.caret) };
+}
+
 /** クリップボードに入れる文 */
 export function resultText(session: Session): string {
   if (!session.segments) return session.kana + session.pending;

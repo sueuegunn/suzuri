@@ -20,11 +20,15 @@ import { CorrectionTracker, type KeyKind, type Left } from "./typingStats";
 import {
   addRomaji,
   applyTopic,
+  besideLineBreak,
   boundariesOf,
   carrySelections,
   choose,
   chosenByUser,
   engineOrder,
+  pinForKey,
+  selectedRange,
+  type KeySelection,
   clampPin,
   emptySession,
   historyEntries,
@@ -170,6 +174,18 @@ export default function App() {
     rangeRef.current = r;
     setRangeSel(r);
   };
+  /** Shift+←→などで選んでいる範囲 */
+  const [keySel, setKeySelState] = useState<KeySelection | null>(null);
+  const keySelRef = useRef(keySel);
+  const setKeySel = (sel: KeySelection | null) => {
+    keySelRef.current = sel;
+    setKeySelState(sel);
+  };
+  /**
+   * 区切りを変えて、変換結果を待っている間の区切り。キーを押し続けて結果より先に次の操作が来ても、
+   * 古い文節ではなく変えたあとの区切りから続けるため
+   */
+  const boundariesRef = useRef<{ request: number; boundaries: number[] } | null>(null);
   /** マウスを乗せている文節。F6〜F10 をこの文節に効かせる。強調は CSS の :hover で行うので、描き直さないよう ref だけに持つ */
   const hoverRef = useRef<number | null>(null);
   /** 矢印キーやクリックで入力カーソルを動かした先と、動かした回数。その位置の入力カーソルを一瞬光らせる */
@@ -275,6 +291,7 @@ export default function App() {
     const from = previous && !shift ? cur.segments : previous;
     const next = adjust(carrySelections(from, segments, shift));
     convertedRef.current = next;
+    boundariesRef.current = null;
     update({ ...cur, segments: next });
   };
 
@@ -385,7 +402,20 @@ export default function App() {
     inserted: number;
   } | null>(null);
 
+  /** キーで選んでいる範囲があれば消し、消したかを返す */
+  const deleteSelection = () => {
+    const s = sessionRef.current;
+    const r = selectedRange(s, keySelRef.current);
+    setKeySel(null);
+    if (!r) return false;
+    retypeRef.current = null;
+    const next = { ...s, kana: splice(s.kana, r.from, r.to - r.from, ""), caret: r.from };
+    edit(s, next, r.from, r.to - r.from, 0);
+    return true;
+  };
+
   const type = (ch: string) => {
+    deleteSelection();
     const s = sessionRef.current;
     // 直前に英字のまま残ったローマ字があれば、それも合わせる
     const r = typeRomaji(s, ch);
@@ -425,6 +455,7 @@ export default function App() {
    * 空文字なら、打ちかけのローマ字（末尾の n など）を確定させるだけ
    */
   const typeLetter = (ch: string) => {
+    if (ch !== "") deleteSelection();
     const s = sessionRef.current;
     // 打ちかけのローマ字は先に確定させる。英字のまま入れた分は、あとで続きを打てば合わさる
     const settled = flush(s.pending);
@@ -436,6 +467,7 @@ export default function App() {
   };
 
   const backspace = () => {
+    if (deleteSelection()) return;
     const s = sessionRef.current;
     const retype = retypeRef.current;
     retypeRef.current = null;
@@ -460,6 +492,7 @@ export default function App() {
 
   /** カーソルの後ろの1文字を消す（Delete）。打ちかけのローマ字は先に確定させる */
   const deleteForward = () => {
+    if (deleteSelection()) return;
     retypeRef.current = null;
     typeLetter("");
     const s = sessionRef.current;
@@ -473,6 +506,7 @@ export default function App() {
    * `all` なら先頭（末尾）まで消す（macOS の Cmd+Backspace）。打ちかけのローマ字があれば、それだけを消す
    */
   const deleteChunk = (forward: boolean, all: boolean) => {
+    if (deleteSelection()) return;
     retypeRef.current = null;
     const s = sessionRef.current;
     if (s.pending !== "") {
@@ -624,12 +658,79 @@ export default function App() {
     );
   };
 
-  /** 矢印キーやクリックで入力カーソルを動かす。動かした先で入力カーソルを一瞬光らせ、見失わないようにする */
-  const moveCaret = (to: (s: Session) => number) => {
+  /**
+   * 矢印キーやクリックで入力カーソルを動かす。動かした先で入力カーソルを一瞬光らせ、見失わないようにする。
+   * `extend` なら、動かす前の位置から（選んでいればその始まりから）範囲を選ぶ
+   */
+  const moveCaret = (to: (s: Session) => number, extend = false) => {
+    // 打ちかけのローマ字を選んだ範囲に含められるよう、先に変換まで進めておく
+    if (extend) typeLetter("");
     const s = settle(sessionRef.current);
     const caret = Math.max(0, Math.min(length(s.kana), to(s)));
+    const anchor = selectedRange(s, keySelRef.current) ? keySelRef.current!.anchor : s.caret;
+    setKeySel(extend ? { anchor, caret, kana: s.kana } : null);
     update({ ...s, caret });
     setFlash((f) => ({ pos: caret, n: (f?.n ?? 0) + 1 }));
+  };
+
+  /** ←→。範囲を選んでいれば、選択をやめてその端に置く */
+  const moveHorizontal = (dir: -1 | 1, extend: boolean) => {
+    const r = selectedRange(sessionRef.current, keySelRef.current);
+    if (r && !extend) moveCaret(() => (dir < 0 ? r.from : r.to));
+    else moveCaret((s) => s.caret + dir, extend);
+  };
+
+  /** キーでの範囲の選択だけをやめる。やめたかを返す */
+  const clearSelection = () => {
+    const selected = selectedRange(sessionRef.current, keySelRef.current) !== null;
+    setKeySel(null);
+    return selected;
+  };
+
+  /** 今の区切り。変えた区切りの変換結果を待っている間は、変えたあとの区切り */
+  const currentBoundaries = (segments: Segment[]) => {
+    const waiting = boundariesRef.current;
+    return waiting?.request === requestRef.current ? waiting.boundaries : boundariesOf(segments);
+  };
+
+  /**
+   * 区切りを決めるキー（Ctrl+Space）。範囲を選んでいれば1文節にまとめる。
+   * 選んでいなければ、入力カーソルの位置のピンを消すか、なければ足す
+   */
+  const pinKey = () => {
+    typeLetter("");
+    const s = sessionRef.current;
+    if (!s.segments) return;
+    const r = selectedRange(s, keySelRef.current);
+    setKeySel(null);
+    if (r) {
+      mergeSelected(r.from, r.to);
+      return;
+    }
+    const gap = s.caret;
+    if (gap <= 0 || gap >= length(s.kana) || besideLineBreak(s.kana, gap)) return;
+    const bs = currentBoundaries(s.segments);
+    const others = s.pinned.filter((p) => p !== gap);
+    if (bs.includes(gap)) setBoundaries(bs.filter((b) => b !== gap), others);
+    else setBoundaries([...bs, gap].sort((a, b) => a - b), [...others, gap]);
+  };
+
+  /** ピンを1文字動かすキー（Ctrl+←→）。続けて押すと同じピンが動くよう、入力カーソルもピンの位置に移す */
+  const movePinKey = (dir: -1 | 1) => {
+    typeLetter("");
+    const s = sessionRef.current;
+    if (!s.segments) return;
+    const bs = currentBoundaries(s.segments);
+    const pin = pinForKey(s.kana, bs, s.caret);
+    if (pin === null) return;
+    const from = bs[pin];
+    const to = clampPin(bs, pin, from + dir, length(s.kana)) ?? from;
+    moveCaret(() => to);
+    if (to === from) return;
+    setBoundaries(
+      bs.map((b, i) => (i === pin ? to : b)),
+      [...s.pinned.filter((p) => p !== from), to],
+    );
   };
 
   /** 手で区切りを変えたとき。`pinned` は手で決めた区切りの新しい一覧 */
@@ -638,6 +739,7 @@ export default function App() {
     if (!s.segments) return;
     update({ ...s, pinned });
     run(s.kana, s.segments, engine.convertWithBoundaries(s.kana, boundaries));
+    boundariesRef.current = { request: requestRef.current, boundaries };
   };
 
   const addPin = (gap: number) => {
@@ -655,13 +757,14 @@ export default function App() {
   const mergeSelected = (from: number, to: number) => {
     const s = sessionRef.current;
     if (!s.segments) return;
-    const m = mergeRange(boundariesOf(s.segments), s.pinned, from, to, length(s.kana));
+    const m = mergeRange(currentBoundaries(s.segments), s.pinned, from, to, length(s.kana));
     if (!m) return;
     update({ ...s, pinned: m.pinned });
     const call = m.ranges.length
       ? engine.resegmentRanges(s.kana, m.boundaries, m.ranges)
       : engine.convertWithBoundaries(s.kana, m.boundaries);
     run(s.kana, s.segments, call);
+    boundariesRef.current = { request: requestRef.current, boundaries: m.boundaries };
   };
 
   /**
@@ -691,7 +794,7 @@ export default function App() {
   /**
    * ↑↓で、入力カーソルの横の位置のまま上・下の行に動かす。上・下に行がなければ先頭・末尾に動かす
    */
-  const moveVertical = (dir: -1 | 1) => {
+  const moveVertical = (dir: -1 | 1, extend = false) => {
     const body = bodyRef.current;
     const caret = body?.querySelector<HTMLElement>(".caret")?.getBoundingClientRect();
     if (!body || !caret) return;
@@ -706,11 +809,11 @@ export default function App() {
       }
     }
     if (target === null) {
-      moveCaret((s) => (dir < 0 ? 0 : length(s.kana)));
+      moveCaret((s) => (dir < 0 ? 0 : length(s.kana)), extend);
       return;
     }
     const pos = caretFromPoint(caret.left, target);
-    moveCaret(() => pos);
+    moveCaret(() => pos, extend);
   };
 
   const onReadingClick = (e: React.MouseEvent) => {
@@ -1083,6 +1186,10 @@ export default function App() {
     cancel,
     moveCaret,
     moveVertical,
+    moveHorizontal,
+    clearSelection,
+    pinKey,
+    movePinKey,
     toggleMode,
     setInputMode,
     acceptSuggestion,
@@ -1104,6 +1211,10 @@ export default function App() {
     cancel,
     moveCaret,
     moveVertical,
+    moveHorizontal,
+    clearSelection,
+    pinKey,
+    movePinKey,
     toggleMode,
     setInputMode,
     acceptSuggestion,
@@ -1139,6 +1250,7 @@ export default function App() {
       setListFor(null);
       setDrag(null);
       setRange(null);
+      setKeySel(null);
       hoverRef.current = null;
       window.focus();
     });
@@ -1188,6 +1300,17 @@ export default function App() {
           return;
         }
       }
+      // 文節の区切りの操作。Windows は Ctrl、macOS は Cmd
+      if ((IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && !e.isComposing) {
+        const dir = e.code === "ArrowLeft" ? -1 : e.code === "ArrowRight" ? 1 : null;
+        if (dir !== null || e.code === "Space") {
+          if (dir !== null) handlers.current.movePinKey(dir);
+          // 押し続けても、足す・消すを繰り返さない
+          else if (!e.repeat) handlers.current.pinKey();
+          e.preventDefault();
+          return;
+        }
+      }
       // OS の IME が動いているときの打鍵は扱わない
       if (e.isComposing || e.key === "Process" || e.ctrlKey || e.metaKey || e.altKey) return;
       const h = handlers.current;
@@ -1198,8 +1321,8 @@ export default function App() {
       }
       switch (e.key) {
         case "Escape":
-          // 続き（サジェスト）が出ていれば先にそれを消し、出ていなければ閉じる
-          if (!h.dismissSuggestion()) h.cancel(true);
+          // 範囲の選択、続き（サジェスト）の順に、あれば先にそれを消し、どちらもなければ閉じる
+          if (!h.clearSelection() && !h.dismissSuggestion()) h.cancel(true);
           break;
         case "Enter":
           // Shift+Enter は改行を入れる。Enter だけなら確定する
@@ -1222,22 +1345,22 @@ export default function App() {
           h.deleteForward();
           break;
         case "ArrowLeft":
-          h.moveCaret((s) => s.caret - 1);
+          h.moveHorizontal(-1, e.shiftKey);
           break;
         case "ArrowRight":
-          h.moveCaret((s) => s.caret + 1);
+          h.moveHorizontal(1, e.shiftKey);
           break;
         case "ArrowUp":
-          if (!h.stepHistory(-1)) h.moveVertical(-1);
+          if (e.shiftKey || !h.stepHistory(-1)) h.moveVertical(-1, e.shiftKey);
           break;
         case "ArrowDown":
-          if (!h.stepHistory(1)) h.moveVertical(1);
+          if (e.shiftKey || !h.stepHistory(1)) h.moveVertical(1, e.shiftKey);
           break;
         case "Home":
-          h.moveCaret(() => 0);
+          h.moveCaret(() => 0, e.shiftKey);
           break;
         case "End":
-          h.moveCaret((s) => length(s.kana));
+          h.moveCaret((s) => length(s.kana), e.shiftKey);
           break;
         // Windows の半角/全角キーは切り替える
         case "Hankaku":
@@ -1322,8 +1445,10 @@ export default function App() {
     );
   };
 
+  const keyRange = selectedRange(session, keySel);
   const inRange = (pos: number) =>
-    rangeSel !== null && pos >= Math.min(rangeSel.from, rangeSel.to) && pos < Math.max(rangeSel.from, rangeSel.to);
+    (rangeSel !== null && pos >= Math.min(rangeSel.from, rangeSel.to) && pos < Math.max(rangeSel.from, rangeSel.to)) ||
+    (keyRange !== null && pos >= keyRange.from && pos < keyRange.to);
 
   const chars = (text: string, offset: number, isLast: boolean) => (
     <>

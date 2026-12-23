@@ -118,7 +118,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* 右ドラッグで1文節にまとめようとしている範囲 */
+/* 右ドラッグで1文節にまとめようとしている範囲と、キーで選んでいる範囲 */
 .char.range-select {
   background: var(--active);
 }
