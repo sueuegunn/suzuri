@@ -695,7 +695,7 @@ export default function App() {
 
   /**
    * 区切りを決めるキー（Ctrl+↓）。範囲を選んでいれば1文節にまとめる。
-   * 選んでいなければ、入力カーソルの位置のピンを消すか、なければ足す
+   * 選んでいなければ、入力カーソルの位置にピンを足す
    */
   const pinKey = () => {
     typeLetter("");
@@ -710,9 +710,32 @@ export default function App() {
     const gap = s.caret;
     if (gap <= 0 || gap >= length(s.kana) || besideLineBreak(s.kana, gap)) return;
     const bs = currentBoundaries(s.segments);
-    const others = s.pinned.filter((p) => p !== gap);
-    if (bs.includes(gap)) setBoundaries(bs.filter((b) => b !== gap), others);
-    else setBoundaries([...bs, gap].sort((a, b) => a - b), [...others, gap]);
+    if (!bs.includes(gap)) setBoundaries([...bs, gap].sort((a, b) => a - b), [...s.pinned, gap]);
+  };
+
+  /**
+   * ピンを消すキー（Ctrl+↑）。範囲を選んでいれば、その内側のピンをすべて消す。選んでいなければ Ctrl+←→で動かすのと
+   * 同じピンを消し、入力カーソルをその位置に移す（消しすぎても、続けて Ctrl+↓ で戻せるように）
+   */
+  const removePinKey = () => {
+    typeLetter("");
+    const s = sessionRef.current;
+    if (!s.segments) return;
+    const bs = currentBoundaries(s.segments);
+    const r = selectedRange(s, keySelRef.current);
+    const pin = r ? null : pinForKey(s.kana, bs, s.caret);
+    const removed = r
+      ? bs.filter((b) => b > r.from && b < r.to && !besideLineBreak(s.kana, b))
+      : pin === null
+        ? []
+        : [bs[pin]];
+    if (r) setKeySel(null);
+    if (removed.length === 0) return;
+    if (!r) moveCaret(() => removed[0]);
+    setBoundaries(
+      bs.filter((b) => !removed.includes(b)),
+      s.pinned.filter((p) => !removed.includes(p)),
+    );
   };
 
   /** ピンを1文字動かすキー（Ctrl+←→）。続けて押すと同じピンが動くよう、入力カーソルもピンの位置に移す */
@@ -1189,6 +1212,7 @@ export default function App() {
     moveHorizontal,
     clearSelection,
     pinKey,
+    removePinKey,
     movePinKey,
     toggleMode,
     setInputMode,
@@ -1214,6 +1238,7 @@ export default function App() {
     moveHorizontal,
     clearSelection,
     pinKey,
+    removePinKey,
     movePinKey,
     toggleMode,
     setInputMode,
@@ -1303,10 +1328,11 @@ export default function App() {
       // 文節の区切りの操作。Windows は Ctrl、macOS は Cmd
       if ((IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && !e.isComposing) {
         const dir = e.code === "ArrowLeft" ? -1 : e.code === "ArrowRight" ? 1 : null;
-        if (dir !== null || e.code === "ArrowDown") {
+        if (dir !== null || e.code === "ArrowDown" || e.code === "ArrowUp") {
           if (dir !== null) handlers.current.movePinKey(dir);
-          // 押し続けても、足す・消すを繰り返さない
-          else if (!e.repeat) handlers.current.pinKey();
+          // 押し続けても、ピンを次々に消さない
+          else if (!e.repeat && e.code === "ArrowDown") handlers.current.pinKey();
+          else if (!e.repeat) handlers.current.removePinKey();
           e.preventDefault();
           return;
         }
