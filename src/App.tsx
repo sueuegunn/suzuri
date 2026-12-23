@@ -714,8 +714,9 @@ export default function App() {
   };
 
   /**
-   * ピンを消すキー（Ctrl+↑）。範囲を選んでいれば、その内側のピンをすべて消す。選んでいなければ Ctrl+←→で動かすのと
-   * 同じピンを消し、入力カーソルをその位置に移す（消しすぎても、続けて Ctrl+↓ で戻せるように）
+   * ピンを消すキー（Ctrl+↑）。範囲を選んでいれば、その内側のピンをすべて消す。選んでいなければ、
+   * 入力カーソルのある文節の右端（なければ左端）のピンを消し、入力カーソルをその位置に移す
+   * （消しすぎても、続けて Ctrl+↓ で戻せるように）
    */
   const removePinKey = () => {
     typeLetter("");
@@ -735,24 +736,6 @@ export default function App() {
     setBoundaries(
       bs.filter((b) => !removed.includes(b)),
       s.pinned.filter((p) => !removed.includes(p)),
-    );
-  };
-
-  /** ピンを1文字動かすキー（Ctrl+←→）。続けて押すと同じピンが動くよう、入力カーソルもピンの位置に移す */
-  const movePinKey = (dir: -1 | 1) => {
-    typeLetter("");
-    const s = sessionRef.current;
-    if (!s.segments) return;
-    const bs = currentBoundaries(s.segments);
-    const pin = pinForKey(s.kana, bs, s.caret);
-    if (pin === null) return;
-    const from = bs[pin];
-    const to = clampPin(bs, pin, from + dir, length(s.kana)) ?? from;
-    moveCaret(() => to);
-    if (to === from) return;
-    setBoundaries(
-      bs.map((b, i) => (i === pin ? to : b)),
-      [...s.pinned.filter((p) => p !== from), to],
     );
   };
 
@@ -1213,7 +1196,6 @@ export default function App() {
     clearSelection,
     pinKey,
     removePinKey,
-    movePinKey,
     toggleMode,
     setInputMode,
     acceptSuggestion,
@@ -1239,7 +1221,6 @@ export default function App() {
     clearSelection,
     pinKey,
     removePinKey,
-    movePinKey,
     toggleMode,
     setInputMode,
     acceptSuggestion,
@@ -1325,11 +1306,11 @@ export default function App() {
           return;
         }
       }
-      // 文節の区切りの操作。Windows は Ctrl、macOS は Cmd
-      if ((IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && !e.isComposing) {
+      // 文節の区切りの操作（↓↑）。Windows は Ctrl、macOS は Cmd。←→は、押していないときと同じに動かす
+      if ((IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.isComposing) {
         const dir = e.code === "ArrowLeft" ? -1 : e.code === "ArrowRight" ? 1 : null;
-        if (dir !== null || e.code === "ArrowDown" || e.code === "ArrowUp") {
-          if (dir !== null) handlers.current.movePinKey(dir);
+        if (dir !== null || (!e.shiftKey && (e.code === "ArrowDown" || e.code === "ArrowUp"))) {
+          if (dir !== null) handlers.current.moveHorizontal(dir, e.shiftKey);
           // 押し続けても、ピンを次々に消さない
           else if (!e.repeat && e.code === "ArrowDown") handlers.current.pinKey();
           else if (!e.repeat) handlers.current.removePinKey();
