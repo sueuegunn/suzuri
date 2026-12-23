@@ -19,7 +19,29 @@ export type Segment = EngineSegment & {
    * override は話題で選び直した候補をユーザーが選び直したもの
    */
   by?: "user" | "topic" | "override";
+  /** 話題で選んだ候補を一番上に移したとき、エンジンの順での元の番号。移していなければない */
+  liftedFrom?: number;
 };
+
+/** 候補を、話題で選んだものを一番上に移す前の、エンジンの順で返す */
+export function engineOrder(seg: Segment): string[] {
+  if (seg.liftedFrom === undefined) return seg.candidates;
+  const [top, ...rest] = seg.candidates;
+  return [...rest.slice(0, seg.liftedFrom), top, ...rest.slice(seg.liftedFrom)];
+}
+
+/**
+ * 話題で選んだ候補 `surface` を一番上に移して選ぶ。ほかの候補の順は変えない。
+ * ホイールで選び直すときに、一覧の途中からではなく一番上から始められるようにするため。
+ * `surface` がエンジンの第1候補か、候補にないときは、第1候補を選んだだけの文節にする
+ */
+function lift(seg: EngineSegment, candidates: string[], surface: string): Segment {
+  const { start, end, reading } = seg;
+  const from = candidates.indexOf(surface);
+  if (from <= 0) return { start, end, reading, candidates, selected: 0 };
+  const lifted = [surface, ...candidates.filter((_, i) => i !== from)];
+  return { start, end, reading, candidates: lifted, selected: 0, by: "topic", liftedFrom: from };
+}
 
 /** 候補をユーザーが選んだ文節にする */
 export function choose(seg: Segment, candidates: string[], selected: number): Segment {
@@ -54,11 +76,11 @@ export function applyTopic(
   const next = segments.map((seg, k) => {
     const i = found.get(`${seg.start}:${seg.end}:${seg.reading}`);
     if (i === undefined || chosenByUser(seg)) return seg;
-    const choice = choices[i];
-    const selected = choice === null ? 0 : seg.candidates.indexOf(choice);
-    if (selected < 0 || selected === seg.selected) return seg;
+    const order = engineOrder(seg);
+    const surface = choices[i] ?? order[0];
+    if (!order.includes(surface) || surface === seg.candidates[seg.selected]) return seg;
     changed.push(k);
-    return { ...seg, selected, by: selected === 0 ? undefined : ("topic" as const) };
+    return lift(seg, order, surface);
   });
   return { segments: next, changed };
 }
@@ -249,6 +271,7 @@ export function shiftPosition(x: number, pos: number, removed: number, inserted:
  * 第1候補のままだった文節は引き継がない。学習で候補の順が変わったとき（前の文節が変わって
  * 文脈つきの学習が効くなど）に、新しい第1候補ではなく前の第1候補が2番目以降として選ばれたまま残るため
  * ユーザーが第1候補に選び直した文節は、選んだものとして引き継ぐ。
+ * 話題で一番上に移した候補は、新しい候補でも一番上に移す。
  * `shift` は前の文節の位置を新しい位置に読み替える関数（ひらがなを直したとき用）
  */
 export function carrySelections(
@@ -256,16 +279,22 @@ export function carrySelections(
   next: EngineSegment[],
   shift: (pos: number) => number = (p) => p,
 ): Segment[] {
-  const chosen = new Map<string, { surface: string; by: Segment["by"] }>();
+  const chosen = new Map<string, { surface: string; by: Segment["by"]; top?: string }>();
   for (const s of previous ?? []) {
     if (s.selected === 0 && !s.by) continue;
-    chosen.set(`${shift(s.start)}:${shift(s.end)}:${s.reading}`, { surface: s.candidates[s.selected], by: s.by });
+    chosen.set(`${shift(s.start)}:${shift(s.end)}:${s.reading}`, {
+      surface: s.candidates[s.selected],
+      by: s.by,
+      top: s.liftedFrom === undefined ? undefined : s.candidates[0],
+    });
   }
   return next.map((s) => {
     const prev = chosen.get(`${s.start}:${s.end}:${s.reading}`);
     const index = prev === undefined ? -1 : s.candidates.indexOf(prev.surface);
-    if (!prev?.by || index < 0 || (index === 0 && prev.by === "topic")) return { ...s, selected: Math.max(index, 0) };
-    return { ...s, selected: index, by: prev.by };
+    if (!prev?.by || index < 0) return { ...s, selected: Math.max(index, 0) };
+    if (prev.by === "topic") return lift(s, s.candidates, prev.surface);
+    const base = prev.top === undefined ? s : lift(s, s.candidates, prev.top);
+    return { ...base, selected: base.candidates.indexOf(prev.surface), by: prev.by };
   });
 }
 

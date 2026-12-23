@@ -24,6 +24,7 @@ import {
   carrySelections,
   choose,
   chosenByUser,
+  engineOrder,
   clampPin,
   emptySession,
   historyEntries,
@@ -361,7 +362,9 @@ export default function App() {
     next = { ...next, pinned, segments };
     update(next);
     // 候補を選んだ文節は区切り直さず、選んだ候補を保つ
-    const fixed = segments.filter((seg) => seg.selected !== 0 && chosenByUser(seg)).flatMap((seg) => [seg.start, seg.end]);
+    const fixed = segments
+      .filter((seg) => chosenByUser(seg) && (seg.selected !== 0 || seg.liftedFrom !== undefined))
+      .flatMap((seg) => [seg.start, seg.end]);
     // 消した文字のすぐ後ろが元から文節の切れ目なら、右の文節はそのまま残す
     const rightIntact = removed > 0 && inserted === 0 && boundariesOf(old.segments).includes(pos + removed);
     const fences = punctuationFences(next.kana, boundaries);
@@ -965,8 +968,8 @@ export default function App() {
       asked.map((seg, i) => ({
         reading: seg.reading,
         // 前に話題で選んだ文節は、もとの第1候補から選び直す
-        surface: seg.candidates[keep[i] ? seg.selected : 0],
-        candidates: seg.candidates,
+        surface: keep[i] ? seg.candidates[seg.selected] : engineOrder(seg)[0],
+        candidates: engineOrder(seg),
         keep: keep[i],
       })),
     );

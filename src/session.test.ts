@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyTopic,
+  engineOrder,
   carrySelections,
   choose,
   chosenByUser,
@@ -268,11 +269,13 @@ describe("話題による選び直し", () => {
   it("選んだ候補を反映し、変えないなら第1候補に戻す", () => {
     const once = applyTopic(base, base, [null, "酸性"]);
     expect(once.changed).toEqual([1]);
-    expect(once.segments[1]).toMatchObject({ selected: 1, by: "topic" });
+    expect(once.segments[1]).toMatchObject({ selected: 0, by: "topic", candidates: ["酸性", "賛成", "産生"] });
+    // 同じ候補をもう一度選んでも変わらず、別の候補に移すときは元の順から移す
+    expect(applyTopic(once.segments, base, [null, "酸性"]).changed).toEqual([]);
+    expect(applyTopic(once.segments, base, [null, "産生"]).segments[1].candidates).toEqual(["産生", "賛成", "酸性"]);
     const back = applyTopic(once.segments, base, [null, null]);
     expect(back.changed).toEqual([1]);
-    expect(back.segments[1].selected).toBe(0);
-    expect(back.segments[1].by).toBeUndefined();
+    expect(back.segments[1]).toEqual(base[1]);
   });
   it("ユーザーが選んだ文節は、第1候補に戻したものも変えない", () => {
     const user = [base[0], choose(base[1], base[1].candidates, 0)];
@@ -286,14 +289,31 @@ describe("話題による選び直し", () => {
   it("変換し直しても、選んだ人と候補を引き継ぐ", () => {
     const plain = base.map(({ selected: _, ...s }) => s);
     const topic = applyTopic(base, base, [null, "酸性"]).segments;
-    expect(carrySelections(topic, plain)[1]).toMatchObject({ selected: 1, by: "topic" });
+    expect(carrySelections(topic, plain)[1]).toEqual(topic[1]);
+    // 話題で選んだあとにユーザーが選び直しても、一番上に移した順のまま引き継ぐ
+    for (const selected of [0, 1, 2]) {
+      const override = choose(topic[1], topic[1].candidates, selected);
+      expect(carrySelections([topic[0], override], plain)[1]).toEqual(override);
+    }
+    // 新しい候補の第1候補になっていたら、選び直していない文節に戻す
+    const learned = [plain[0], { ...plain[1], candidates: ["酸性", "賛成", "産生"] }];
+    expect(carrySelections(topic, learned)[1]).toEqual({ ...learned[1], selected: 0 });
     const user = [base[0], choose(base[1], base[1].candidates, 0)];
     expect(chosenByUser(carrySelections(user, plain)[1])).toBe(true);
+  });
+  it("一番上に移した候補を、エンジンの順に戻せる", () => {
+    for (const choice of ["酸性", "産生"]) {
+      const topic = applyTopic(base, base, [null, choice]).segments[1];
+      expect(engineOrder(topic)).toEqual(base[1].candidates);
+      // F6〜F10 で最後に足した候補があっても同じ
+      const added = choose(topic, [...topic.candidates, "サンセイ"], 3);
+      expect(engineOrder(added)).toEqual([...base[1].candidates, "サンセイ"]);
+    }
   });
   it("自動で選んだ候補は学習せず、直したら学習する", () => {
     const topic = applyTopic(base, base, [null, "酸性"]).segments[1];
     expect(wasFirst(topic)).toBe(true);
-    expect(wasFirst(choose(topic, topic.candidates, 0))).toBe(false);
+    expect(wasFirst(choose(topic, topic.candidates, 1))).toBe(false);
     expect(wasFirst(choose(topic, topic.candidates, 2))).toBe(false);
     expect(wasFirst(base[1])).toBe(true);
     expect(wasFirst(choose(base[1], base[1].candidates, 1))).toBe(false);
