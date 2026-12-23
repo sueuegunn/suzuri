@@ -714,28 +714,23 @@ export default function App() {
   };
 
   /**
-   * ピンを消すキー（Ctrl+↑）。範囲を選んでいれば、その内側のピンをすべて消す。選んでいなければ、
-   * 入力カーソルのある文節の右端（なければ左端）のピンを消し、入力カーソルをその位置に移す
+   * ピンを消すキー（Ctrl+↑）。範囲を選んでいれば何もしない。選んでいなければ、入力カーソルのある文節の
+   * 右端（なければ左端）のピンを消し、入力カーソルをその位置に移す
    * （消しすぎても、続けて Ctrl+↓ で戻せるように）
    */
   const removePinKey = () => {
+    if (selectedRange(sessionRef.current, keySelRef.current)) return;
     typeLetter("");
     const s = sessionRef.current;
     if (!s.segments) return;
     const bs = currentBoundaries(s.segments);
-    const r = selectedRange(s, keySelRef.current);
-    const pin = r ? null : pinForKey(s.kana, bs, s.caret);
-    const removed = r
-      ? bs.filter((b) => b > r.from && b < r.to && !besideLineBreak(s.kana, b))
-      : pin === null
-        ? []
-        : [bs[pin]];
-    if (r) setKeySel(null);
-    if (removed.length === 0) return;
-    if (!r) moveCaret(() => removed[0]);
+    const pin = pinForKey(s.kana, bs, s.caret);
+    if (pin === null) return;
+    const gap = bs[pin];
+    moveCaret(() => gap);
     setBoundaries(
-      bs.filter((b) => !removed.includes(b)),
-      s.pinned.filter((p) => !removed.includes(p)),
+      bs.filter((b) => b !== gap),
+      s.pinned.filter((p) => p !== gap),
     );
   };
 
