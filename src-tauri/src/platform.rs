@@ -274,6 +274,29 @@ pub fn return_focus(app: &AppHandle, to: Caller) -> bool {
     }
 }
 
+/// 呼び出し元のウィンドウが固まっていれば、応答するまで（長くても `timeout` まで）待ち、固まっていたかを返す。
+/// メインスレッドから呼ばない。macOS は応答を確かめる手段を持たないので、待たずに false
+pub fn wait_while_busy(caller: Caller, timeout: std::time::Duration) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SMTO_NORMAL, SendMessageTimeoutW, WM_NULL};
+        /// これより早く応答すれば、固まっていないとみなす
+        const RESPONSIVE: std::time::Duration = std::time::Duration::from_millis(50);
+        let started = std::time::Instant::now();
+        let mut result = 0usize;
+        // SAFETY: WM_NULL は何もしないメッセージ。無効なウィンドウなら失敗（0）を返すだけ
+        unsafe {
+            SendMessageTimeoutW(caller.0 as _, WM_NULL, 0, 0, SMTO_NORMAL, timeout.as_millis() as u32, &mut result)
+        };
+        started.elapsed() > RESPONSIVE
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (caller, timeout);
+        false
+    }
+}
+
 /// 呼び出し元がいま前面にあるか。貼り付けのキーを送る直前に確かめ、別のウィンドウに送らないようにする。
 /// macOS は前面のアプリを確かめる手段を持たないので、常に true
 pub fn is_foreground(caller: Caller) -> bool {

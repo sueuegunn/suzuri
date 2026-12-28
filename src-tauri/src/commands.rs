@@ -1,5 +1,7 @@
 //! フロントエンドから呼ぶコマンド
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -23,23 +25,58 @@ use crate::{AppState, input_history, overlay, platform};
 const PASTE_DELAY: Duration = Duration::from_millis(100);
 
 /// 貼り付けのキーを送ってから、クリップボードを元に戻すまでの待ち時間。
-/// 貼り付け先のアプリがクリップボードを読み終える前に戻すと、元の中身が貼られてしまう
-const RESTORE_DELAY: Duration = Duration::from_millis(500);
+/// 貼り付け先のアプリがクリップボードを読み終える前に戻すと、元の中身が貼られてしまう。
+/// 0.5秒では、1秒ほど固まったアプリに元の中身が貼られることがあった
+const RESTORE_DELAY: Duration = Duration::from_millis(1500);
+/// RESTORE_DELAY のあとも貼り付け先が固まっていたら、応答するまでさらに待つ時間の上限
+const RESTORE_RESPONSE_TIMEOUT: Duration = Duration::from_millis(1200);
+/// 固まっていた貼り付け先が応答してから、たまっていた貼り付けのキーを処理し終えるまでの待ち時間
+const RESTORE_GRACE: Duration = Duration::from_millis(300);
+
+/// 貼り付けたあと、まだ元に戻していないクリップボード
+struct PendingRestore {
+    id: u64,
+    pasted: String,
+    /// 貼り付ける前の中身。文字でなければ（空・画像など）None
+    previous: Option<String>,
+}
+
+static PENDING_RESTORE: Mutex<Option<PendingRestore>> = Mutex::new(None);
+static NEXT_RESTORE_ID: AtomicU64 = AtomicU64::new(0);
+
+/// 同じ文字か。Windows は改行を CRLF にして返すことがあるので、改行をそろえて比べる
+fn same_text(a: &str, b: &str) -> bool {
+    a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
+}
+
+/// 貼り付ける前の中身。前の貼り付けを戻し終えていなければ、いま入っているのは前に貼った文なので、その前の中身を返す
+fn original_clipboard(current: Option<String>, pending: Option<PendingRestore>) -> Option<String> {
+    match (current, pending) {
+        (Some(current), Some(p)) if same_text(&current, &p.pasted) => p.previous,
+        (current, _) => current,
+    }
+}
 
 /// しばらく待ってから、クリップボードを貼り付ける前の中身に戻す（None なら空にする）。
-/// 待つ間にほかのものがコピーされていたら、そちらを残す
-fn restore_clipboard_later(app: AppHandle, pasted: String, previous: Option<String>) {
+/// 待つ間にほかのものがコピーされていたら、そちらを残す。次の文が確定されたら、戻すのはそちらに任せる
+fn restore_clipboard_later(app: AppHandle, caller: platform::Caller, pasted: String, previous: Option<String>) {
+    let id = NEXT_RESTORE_ID.fetch_add(1, Ordering::Relaxed);
+    *PENDING_RESTORE.lock().unwrap() = Some(PendingRestore { id, pasted, previous });
     thread::spawn(move || {
         thread::sleep(RESTORE_DELAY);
+        if platform::wait_while_busy(caller, RESTORE_RESPONSE_TIMEOUT) {
+            thread::sleep(RESTORE_GRACE);
+        }
         let main = app.clone();
         let done = app.run_on_main_thread(move || {
+            let Some(p) = PENDING_RESTORE.lock().unwrap().take_if(|p| p.id == id) else {
+                return;
+            };
             let clipboard = main.clipboard();
-            // Windows は改行を CRLF にして返すことがあるので、改行をそろえて比べる
-            let current = clipboard.read_text().unwrap_or_default();
-            if current.replace("\r\n", "\n") != pasted.replace("\r\n", "\n") {
+            if !same_text(&clipboard.read_text().unwrap_or_default(), &p.pasted) {
                 return;
             }
-            let restored = match previous {
+            let restored = match p.previous {
                 Some(text) => clipboard.write_text(text),
                 None => clipboard.clear(),
             };
@@ -184,8 +221,10 @@ pub fn commit(
     paste: bool,
 ) -> Result<(), String> {
     // 戻すときのために、書く前の中身を覚えておく。文字でなければ（空・画像など）None で、戻すときは空にする
+    // 前の貼り付けの戻しは取り消し、必要ならこの貼り付けのあとにまとめて戻す
+    let pending = PENDING_RESTORE.lock().unwrap().take();
     let restore = (paste && !state.settings.get().keep_pasted_in_clipboard)
-        .then(|| (text.clone(), app.clipboard().read_text().ok()));
+        .then(|| (text.clone(), original_clipboard(app.clipboard().read_text().ok(), pending)));
     let written = app.clipboard().write_text(text).map_err(|e| e.to_string());
     // 呼び出し元のウィンドウが閉じられていたら、貼り付けはせずクリップボードに入れるだけにする
     let caller = state
@@ -211,7 +250,7 @@ pub fn commit(
                 match platform::send_paste() {
                     Ok(()) => {
                         if let Some((pasted, previous)) = restore {
-                            restore_clipboard_later(app, pasted, previous);
+                            restore_clipboard_later(app, caller, pasted, previous);
                         }
                     }
                     Err(e) => eprintln!("貼り付けのキーを送れません: {e}"),
@@ -571,4 +610,27 @@ pub fn suspend_shortcuts(app: AppHandle, state: State<'_, AppState>) {
 #[tauri::command]
 pub fn resume_shortcuts(app: AppHandle, state: State<'_, AppState>) {
     state.shortcuts.resume(&app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_original_clipboard_across_quick_pastes() {
+        let pending = || {
+            Some(PendingRestore {
+                id: 0,
+                pasted: "一つ目\nの文".into(),
+                previous: Some("元の中身".into()),
+            })
+        };
+        let text = |s: &str| Some(s.to_owned());
+        // 戻す前に次を確定したら、前に貼った文ではなく最初の中身を引き継ぐ
+        assert_eq!(original_clipboard(text("一つ目\r\nの文"), pending()), text("元の中身"));
+        // 待っている間にほかのものがコピーされたら、そちらを戻す
+        assert_eq!(original_clipboard(text("コピーしたもの"), pending()), text("コピーしたもの"));
+        assert_eq!(original_clipboard(None, pending()), None);
+        assert_eq!(original_clipboard(text("元の中身"), None), text("元の中身"));
+    }
 }
