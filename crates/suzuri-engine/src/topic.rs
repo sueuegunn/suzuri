@@ -2,7 +2,7 @@
 //!
 //! 語の意味の近さを表す単語ベクトル（chiVe を縮めたもの。suzuri-dictgen が作る）を使い、文に出てくるほかの語を
 //! 平均したものに近い同音語を選ぶ。区切りは変えず、差がはっきりしているときだけ変える。
-//! 打鍵ごとではなく、文が2行分長くなるたびに一度だけ呼ばれる。
+//! 打鍵ごとではなく、文が終わるか文節がいくつか増えるたびに一度だけ呼ばれる。
 
 use std::fs::File;
 use std::path::Path;
@@ -11,8 +11,9 @@ use crate::{Engine, UserData};
 
 const MAGIC: &[u8; 8] = b"SZRTPC01";
 const HEADER_SIZE: usize = 16;
-/// 手がかりにする語がこれより少なければ、話題を決めない
-const MIN_CONTEXT_WORDS: usize = 2;
+/// 手がかりにする語がこれより少なければ、話題を決めない。
+/// 短いうちに判断すると誤って変えやすい（例文では、2 と 3 で誤り 1、4 で誤り 0、5 では正しく直す数が大きく減る）
+const MIN_CONTEXT_WORDS: usize = 4;
 /// 今の候補より、話題との近さ（余弦）がこれだけ大きい語だけに変える
 const MARGIN: f32 = 0.25;
 /// 今の候補が前に自分で選んで覚えたものなら、さらにこれだけ大きいことを求める
@@ -286,8 +287,12 @@ mod tests {
             ("酸性", [1.0, 0.0]),
             ("液体", [1.0, 0.0]),
             ("実験", [0.9, 0.1]),
+            ("溶液", [0.9, 0.1]),
+            ("試薬", [1.0, 0.1]),
             ("会議", [0.0, 1.0]),
             ("議案", [0.1, 0.9]),
+            ("委員", [0.1, 1.0]),
+            ("採決", [0.0, 0.9]),
         ];
         let words = words.iter().map(|(w, v)| (w.to_string(), 1.0, v.to_vec())).collect();
         TopicVectors::from_bytes(TopicVectors::build(words)).unwrap()
@@ -309,6 +314,10 @@ mod tests {
             ("じっけん", 1, 3000, "実験"),
             ("かいぎ", 1, 3000, "会議"),
             ("ぎあん", 1, 3000, "議案"),
+            ("ようえき", 1, 3000, "溶液"),
+            ("しやく", 1, 3000, "試薬"),
+            ("いいん", 1, 3000, "委員"),
+            ("さいけつ", 1, 3000, "採決"),
             ("は", 2, 100, "は"),
         ] {
             b.add_entry(RawEntry { reading: reading.into(), lid: id, rid: id, cost, surface: surface.into() });
@@ -326,20 +335,32 @@ mod tests {
     }
 
     fn science() -> Vec<TopicSegment> {
-        vec![seg("じっけん", &["実験"]), seg("えきたいは", &["液体は"]), seg("さんせいは", &["賛成は", "酸性は"])]
+        vec![
+            seg("じっけん", &["実験"]),
+            seg("ようえき", &["溶液"]),
+            seg("しやく", &["試薬"]),
+            seg("えきたいは", &["液体は"]),
+            seg("さんせいは", &["賛成は", "酸性は"]),
+        ]
     }
 
     #[test]
     fn chooses_homophone_near_the_topic() {
         let e = engine();
         let user = UserData::default();
-        assert_eq!(e.choose_by_topic(&science(), &user), [None, None, Some("酸性は".into())]);
+        assert_eq!(e.choose_by_topic(&science(), &user), [None, None, None, None, Some("酸性は".into())]);
         // 話題に合っていれば変えない
-        let meeting = [seg("かいぎ", &["会議"]), seg("ぎあん", &["議案"]), seg("さんせいは", &["賛成は", "酸性は"])];
-        assert_eq!(e.choose_by_topic(&meeting, &user), [None, None, None]);
-        // 手がかりが足りない・単語ベクトルがないなら変えない
-        assert_eq!(e.choose_by_topic(&science()[1..], &user), [None, None]);
-        assert_eq!(engine_without_topic().choose_by_topic(&science(), &user), [None, None, None]);
+        let meeting = [
+            seg("かいぎ", &["会議"]),
+            seg("ぎあん", &["議案"]),
+            seg("いいん", &["委員"]),
+            seg("さいけつ", &["採決"]),
+            seg("さんせいは", &["賛成は", "酸性は"]),
+        ];
+        assert_eq!(e.choose_by_topic(&meeting, &user), vec![None; 5]);
+        // 手がかりが足りない（3語）・単語ベクトルがないなら変えない
+        assert_eq!(e.choose_by_topic(&science()[1..], &user), vec![None; 4]);
+        assert_eq!(engine_without_topic().choose_by_topic(&science(), &user), vec![None; 5]);
     }
 
     #[test]
@@ -347,23 +368,23 @@ mod tests {
         let e = engine();
         // 自分で選んだ文節
         let mut kept = science();
-        kept[2].keep = true;
-        assert_eq!(e.choose_by_topic(&kept, &UserData::default())[2], None);
+        kept[4].keep = true;
+        assert_eq!(e.choose_by_topic(&kept, &UserData::default())[4], None);
         // ユーザー辞書の語
         let mut user = UserData::default();
         user.dictionary.add("さんせい", "賛成", UserPos::Noun).unwrap();
-        assert_eq!(e.choose_by_topic(&science(), &user)[2], None);
+        assert_eq!(e.choose_by_topic(&science(), &user)[4], None);
         // 文脈つきの学習。前の語が同じときだけ効く
         let mut user = UserData::default();
         user.context.record(crate::context::ContextKind::Adjacent, "液体", "さんせいは", "賛成は", false);
-        assert_eq!(e.choose_by_topic(&science(), &user)[2], None);
+        assert_eq!(e.choose_by_topic(&science(), &user)[4], None);
         let mut other = UserData::default();
         other.context.record(crate::context::ContextKind::Adjacent, "会議", "さんせいは", "賛成は", false);
-        assert!(e.choose_by_topic(&science(), &other)[2].is_some());
+        assert!(e.choose_by_topic(&science(), &other)[4].is_some());
         // 文脈なしの学習だけなら、差がはっきりしていれば変える
         let mut user = UserData::default();
         user.history.commit(&[Committed { reading: "さんせいは".into(), surface: "賛成は".into(), was_first: false }]);
-        assert!(e.choose_by_topic(&science(), &user)[2].is_some());
+        assert!(e.choose_by_topic(&science(), &user)[4].is_some());
     }
 
     #[test]

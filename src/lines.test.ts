@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { caretSegment, countRows, heldSegment, stepTopicRow, wrappedLineStart } from "./lines";
+import { caretSegment, heldSegment, stepTopic, TOPIC_START, wrappedLineStart } from "./lines";
 
 /** 読みの並びから文節を作る */
 const segs = (...readings: string[]) => {
@@ -40,24 +40,30 @@ describe("行の保持", () => {
   });
 });
 
-describe("話題で選び直す行", () => {
-  it("折り返しと改行を数える", () => {
-    expect(countRows([], [])).toBe(1);
-    expect(countRows(segs("あ", "い", "う"), [0, 0, 50])).toBe(2);
-    expect(countRows(segs("あ", "\n", "い", "う"), [0, null, 50, 100])).toBe(3);
-    expect(countRows(segs("あ", "\n", "\n"), [0, null, null])).toBe(3);
+describe("話題で選び直すきっかけ", () => {
+  /** 読みと文節の数を順に渡し、選び直した読みを返す */
+  const runs = (...steps: [string, number][]) => {
+    let mark = TOPIC_START;
+    return steps
+      .filter(([kana, segments]) => {
+        const step = stepTopic(mark, kana, segments);
+        mark = step.mark;
+        return step.run;
+      })
+      .map(([kana]) => kana);
+  };
+  it("文が終わるたびに1度だけ選び直す", () => {
+    expect(
+      runs(["はれ", 1], ["はれ。", 2], ["はれ。あ", 3], ["はれ。あ、", 4], ["はれ。あ、い？", 6], ["はれ。あ、い？\n", 7]),
+    ).toEqual(["はれ。", "はれ。あ、い？", "はれ。あ、い？\n"]);
   });
-  it("3行目・5行目に入ったときに1度だけ選び直す", () => {
-    let next = 3;
-    const runs = [1, 2, 3, 3, 4, 3, 5, 4, 5, 8, 9].filter((rows) => {
-      const step = stepTopicRow(next, rows);
-      next = step.next;
-      return step.run;
-    });
-    expect(runs).toEqual([3, 5, 8, 9]);
+  it("文が終わらなくても、文節が8個増えたら選び直す", () => {
+    expect(runs(["a", 7], ["b", 8], ["c", 7], ["d", 8], ["e", 15], ["f", 16])).toEqual(["b", "f"]);
+    // 文の終わりで選び直したら、そこから数え直す
+    expect(runs(["あ。", 5], ["あ。い", 12], ["あ。いう", 13])).toEqual(["あ。", "あ。いう"]);
   });
-  it("大きく消したら、打ち直したときにもう一度選び直す", () => {
-    expect(stepTopicRow(5, 2)).toEqual({ run: false, next: 5 });
-    expect(stepTopicRow(5, 1)).toEqual({ run: false, next: 3 });
+  it("消してから打ち直したら、もう一度選び直す", () => {
+    expect(runs(["あ。", 2], ["あ", 1], ["あ。", 2])).toEqual(["あ。", "あ。"]);
+    expect(runs(["a", 16], ["b", 8], ["c", 16])).toEqual(["a", "c"]);
   });
 });

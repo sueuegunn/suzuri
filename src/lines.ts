@@ -1,4 +1,4 @@
-// 画面の行（折り返し）の計算。測った位置を受け取るだけで、描画を含まない純粋な処理だけを置く。
+// 画面の行（折り返し）の計算と、話題で候補を選び直すきっかけの判断。描画を含まない純粋な処理だけを置く。
 
 import type { EngineSegment } from "./session";
 
@@ -34,32 +34,25 @@ export function heldSegment(segments: Span[], held: number | null): number | nul
   return i <= 0 || isLineBreak(segments[i]) || isLineBreak(segments[i - 1]) ? null : i;
 }
 
-/** 今の入力が何行あるか（折り返しと改行を数える） */
-export function countRows(segments: Span[], tops: (number | null)[]): number {
-  let rows = 1;
-  let prev: number | null = null;
-  segments.forEach((seg, i) => {
-    if (isLineBreak(seg)) {
-      rows++;
-      prev = null;
-      return;
-    }
-    if (prev !== null && tops[i] !== prev) rows++;
-    prev = tops[i];
-  });
-  return rows;
-}
+/** 話題で候補を選び直したときの、文の終わりの数と文節の数 */
+export type TopicMark = { sentences: number; segments: number };
 
-/** 今 `rows` 行のとき、次に話題で候補を選び直す行。2行分打ち終えるたび（3・5・7…行目に入ったとき）に行う */
-export function nextTopicRow(rows: number): number {
-  return rows % 2 === 0 ? rows + 1 : rows + 2;
-}
+export const TOPIC_START: TopicMark = { sentences: 0, segments: 0 };
+
+/** 文が終わらなくても、文節がこれだけ増えたら話題で候補を選び直す */
+export const TOPIC_SEGMENTS = 8;
 
 /**
- * 行数が変わったときに、話題で選び直すか（run）と、その次に選び直す行（next）。
- * 消して2行分より多く戻ったら、打ち直したときにもう一度選び直す。行の境目を行き来しただけでは繰り返さない
+ * 話題で候補を選び直すか（run）と、次の判断の基準（mark）。
+ * 文の終わり（。？！と改行）が増えたときと、前の判断から文節が TOPIC_SEGMENTS 個増えたときに選び直す。
+ * 消して減ったら基準も戻し、打ち直したときにもう一度選び直す。文節の数は打っている間に区切り直しで
+ * 増減するので、大きく減ったときだけ戻す
  */
-export function stepTopicRow(next: number, rows: number): { run: boolean; next: number } {
-  if (rows >= next) return { run: true, next: nextTopicRow(rows) };
-  return { run: false, next: rows <= next - 4 ? nextTopicRow(rows) : next };
+export function stepTopic(mark: TopicMark, kana: string, segments: number): { run: boolean; mark: TopicMark } {
+  const sentences = Array.from(kana).filter((c) => "。？！\n".includes(c)).length;
+  if (sentences > mark.sentences || segments >= mark.segments + TOPIC_SEGMENTS) {
+    return { run: true, mark: { sentences, segments } };
+  }
+  const reset = segments <= mark.segments - TOPIC_SEGMENTS;
+  return { run: false, mark: { sentences, segments: reset ? segments : mark.segments } };
 }

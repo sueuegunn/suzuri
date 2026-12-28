@@ -14,7 +14,7 @@ import {
   type UserWord,
 } from "./engine";
 import { applyFunctionKey, isFunctionKey, symbolWidth, type FunctionKey } from "./kana";
-import { caretSegment, countRows, heldSegment, isLineBreak, stepTopicRow, wrappedLineStart } from "./lines";
+import { caretSegment, heldSegment, isLineBreak, stepTopic, TOPIC_START, wrappedLineStart } from "./lines";
 import { canBecome, flush } from "./romaji";
 import { CorrectionTracker, type KeyKind, type Left } from "./typingStats";
 import {
@@ -224,8 +224,8 @@ export default function App() {
   const holdingRef = useRef(false);
   const holdTimer = useRef<number | undefined>(undefined);
   const [, setLayoutRun] = useState(0);
-  /** 次に話題で候補を選び直す行。入ったら topicDueRef を立て、変換結果がそろったところで行う */
-  const topicRowRef = useRef(3);
+  /** 話題で候補を選び直すきっかけの基準（`stepTopic`）。きっかけが来たら topicDueRef を立て、変換結果がそろったところで行う */
+  const topicMarkRef = useRef(TOPIC_START);
   const topicDueRef = useRef(false);
   /** エンジンから届いた文節。打った直後にずらしただけの文節と見分ける */
   const convertedRef = useRef<Segment[] | null>(null);
@@ -1115,19 +1115,18 @@ export default function App() {
     topicFlashTimer.current = window.setTimeout(() => setTopicFlash([]), TOPIC_FLASH_MS);
   };
 
-  // 打っていて3・5・7…行目に入ったら、話題で候補を選び直す。区切りが決まるよう、変換結果が届いてから行う
+  // 打っていて文が終わるか文節が増えたら、話題で候補を選び直す。区切りが決まるよう、変換結果が届いてから行う
   useLayoutEffect(() => {
     const segs = session.segments;
-    const rows = segs ? countRows(segs, segmentTops(segs)) : 1;
-    const step = stepTopicRow(topicRowRef.current, rows);
-    // 履歴から出しただけの文は選び直さない。続きを打って次の行に入ったときから行う
+    const step = stepTopic(topicMarkRef.current, session.kana, segs?.length ?? 0);
+    // 履歴から出しただけの文は選び直さない。続きを打って次のきっかけが来たときから行う
     if (browseRef.current?.shown.kana === session.kana) {
-      topicRowRef.current = step.next;
+      topicMarkRef.current = step.mark;
       topicDueRef.current = false;
       return;
     }
     if (step.run && !holdingRef.current) return;
-    topicRowRef.current = step.next;
+    topicMarkRef.current = step.mark;
     if (step.run) topicDueRef.current = true;
     if (!topicDueRef.current || !segs || segs !== convertedRef.current) return;
     topicDueRef.current = false;
@@ -1266,7 +1265,7 @@ export default function App() {
       });
       update(emptySession);
       handlers.current.releaseLine();
-      topicRowRef.current = 3;
+      topicMarkRef.current = TOPIC_START;
       topicDueRef.current = false;
       setTopicFlash([]);
       browseRef.current = null;
