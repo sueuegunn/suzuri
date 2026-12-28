@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { feed, toHiragana } from "./romaji";
+import { canBecome, feed, toHiragana } from "./romaji";
+
+describe("canBecome", () => {
+  it.each([
+    ["", "ぼーど"],
+    ["b", "ぼーど"],
+    ["s", "しょん"],
+    ["sh", "しょん"],
+    ["p", "っぷぼーど"],
+    ["n", "んと"],
+    ["n", "ねっと"],
+    ["x", "っぷ"],
+  ])("%s は %s になりうる", (pending, kana) => {
+    expect(canBecome(pending, kana)).toBe(true);
+  });
+  it.each([
+    ["k", "ぼーど"],
+    ["by", "ぼーど"],
+    ["k", "っぷ"],
+    ["b", ""],
+    ["b", "ーど"],
+  ])("%s は %s にならない", (pending, kana) => {
+    expect(canBecome(pending, kana)).toBe(false);
+  });
+});
 
 describe("toHiragana", () => {
   it.each([

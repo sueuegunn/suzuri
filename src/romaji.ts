@@ -94,6 +94,14 @@ export function isRomajiPrefix(text: string): boolean {
   return PREFIXES.has(text);
 }
 
+/** 打ちかけのローマ字 `pending` の続きを打って、かな `kana` の先頭になりうるか（「b」は「ぼーど」になりうる） */
+export function canBecome(pending: string, kana: string): boolean {
+  if (pending === "") return true;
+  // 子音を重ねると促音になる（「p」は「っぷ」にもなりうる）
+  if (kana.startsWith("っ") && /^[b-df-hj-mp-tv-z]$/.test(pending) && canBecome(pending, kana.slice(1))) return true;
+  return Object.entries(TABLE).some(([k, v]) => k.startsWith(pending) && kana.startsWith(v));
+}
+
 export type RomajiResult = {
   /** 確定したかな */
   kana: string;

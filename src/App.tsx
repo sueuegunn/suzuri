@@ -15,7 +15,7 @@ import {
 } from "./engine";
 import { applyFunctionKey, isFunctionKey, symbolWidth, type FunctionKey } from "./kana";
 import { caretSegment, countRows, heldSegment, isLineBreak, stepTopicRow, wrappedLineStart } from "./lines";
-import { flush } from "./romaji";
+import { canBecome, flush } from "./romaji";
 import { CorrectionTracker, type KeyKind, type Left } from "./typingStats";
 import {
   addRomaji,
@@ -652,7 +652,8 @@ export default function App() {
     const boundaries = [...boundariesOf(s.segments).filter((b) => b < start), ...(start > 0 ? [start] : [])];
     retypeRef.current = null;
     setSuggestion(null);
-    update({ ...s, kana, caret: end, pinned: s.pinned.filter((p) => p <= start) });
+    // 打ちかけのローマ字は、足した続きに含まれている
+    update({ ...s, kana, caret: end, pending: "", pinned: s.pinned.filter((p) => p <= start) });
     run(kana, s.segments, engine.convertWithBoundaries(kana, boundaries), undefined, (segments) =>
       segments.map((x) => {
         if (x.start !== start || x.end !== end) return x;
@@ -1145,12 +1146,13 @@ export default function App() {
 
   // 入力カーソルが末尾にあるあいだ、打っている語の続き（サジェスト）を探す。語の始まりは、最後の文節の先頭と、
   // 打っている途中で割れていることがあるので1つ前の文節の先頭（「アニメ｜ー」）。区切りは変換結果で決まるので、
-  // 変換結果が届いて文節が読みの末尾までそろってから探す。結果が届いた時点で読みが変わっていたら捨てる
+  // 変換結果が届いて文節が読みの末尾までそろってから探す。結果が届いた時点で読みが変わっていたら捨てる。
+  // 打ちかけのローマ字では探し直さない（出し続けるかは visibleSuggestion が決める）
   useEffect(() => {
     const kana = session.kana;
     const segs = session.segments;
     const last = segs?.[segs.length - 1];
-    if (!segs || !last || session.pending !== "" || session.caret !== length(kana) || last.end !== length(kana)) {
+    if (!segs || !last || session.caret !== length(kana) || last.end !== length(kana)) {
       setSuggestion(null);
       return;
     }
@@ -1167,7 +1169,7 @@ export default function App() {
         if (sessionRef.current.kana === kana && dismissedKanaRef.current !== kana) setSuggestion(sg && { ...sg, kana });
       })
       .catch(() => setSuggestion(null));
-  }, [session.kana, session.caret, session.pending, session.segments?.map((seg) => seg.end).join()]);
+  }, [session.kana, session.caret, session.segments?.map((seg) => seg.end).join()]);
 
   // 見た目は起動時に読んでおき、設定画面で変えたらイベントで受け取る
   useEffect(() => {
@@ -1834,9 +1836,13 @@ function isRightButton(e: React.PointerEvent) {
 /** どの読みに対して探したかを添えた続き（サジェスト） */
 type SuggestionFor = Suggestion & { kana: string };
 
-/** 続き（サジェスト）を出せるか。入力カーソルが末尾にあり、打ちかけのローマ字がなく、探したときから読みが変わっていないときだけ */
+/**
+ * 続き（サジェスト）を出せるか。入力カーソルが末尾にあり、探したときから読みが変わっていないときだけ。
+ * 打ちかけのローマ字は、続きの読みになりうるなら（「くりっぷ」のあとの「b」と「ぼーど」）出したままにする
+ */
 function visibleSuggestion(s: Session, sg: SuggestionFor | null): SuggestionFor | null {
-  if (!sg || !s.segments || sg.kana !== s.kana || s.pending !== "" || s.caret !== length(s.kana)) return null;
+  if (!sg || !s.segments || sg.kana !== s.kana || s.caret !== length(s.kana)) return null;
+  if (!canBecome(s.pending, Array.from(sg.reading).slice(sg.matched).join(""))) return null;
   return suggestionPlace(s.segments, sg.matched, sg.surface) && sg;
 }
 
