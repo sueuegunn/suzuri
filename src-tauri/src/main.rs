@@ -51,7 +51,7 @@ fn open_settings(app: &tauri::AppHandle) {
         return;
     }
     let built = tauri::WebviewWindowBuilder::new(app, SETTINGS_LABEL, tauri::WebviewUrl::App("index.html#settings".into()))
-        .title(format!("Suzuriの設定(v{})", app.package_info().version))
+        .title(format!("Suzuriの設定 (v{})", app.package_info().version))
         .inner_size(480.0, 720.0)
         .resizable(false)
         .center()
