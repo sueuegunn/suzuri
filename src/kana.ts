@@ -35,6 +35,23 @@ export function toHalfAscii(text: string): string {
   return text.replace(/[！-～　]/g, (c) => (c === "　" ? " " : String.fromCharCode(c.charCodeAt(0) - 0xfee0)));
 }
 
+/** 半角・全角の両方がある記号（空白も）。英数字は含めない */
+const HALF_SYMBOL = /[ -\/:-@[-`{-~¥｡｢｣､･]/;
+const FULL_SYMBOL = /[　！-／：-＠［-｀｛-～￥。「」、・]/;
+
+/**
+ * 候補に添える「半角」「全角」。見た目で見分けにくい記号の幅で決める。
+ * 半角・全角の両方がある記号を含まないとき（「→」「コロン」）と、混ざっているときは null
+ */
+export function symbolWidth(text: string): "半角" | "全角" | null {
+  // 語の中の中黒（「トレード・マーク」）は記号として選ぶものではないので見ない
+  const target = /[ァ-ヺ一-鿿々]/.test(text) ? text.replace(/[・･]/g, "") : text;
+  const half = HALF_SYMBOL.test(target);
+  const full = FULL_SYMBOL.test(target);
+  if (half === full) return null;
+  return half ? "半角" : "全角";
+}
+
 /** かな1文字 → ローマ字。読みやすいヘボン式寄りにする（し → shi、つ → tsu） */
 const SINGLE: Record<string, string> = {
   あ: "a", い: "i", う: "u", え: "e", お: "o",

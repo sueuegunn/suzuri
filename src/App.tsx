@@ -13,7 +13,7 @@ import {
   type Suggestion,
   type UserWord,
 } from "./engine";
-import { applyFunctionKey, isFunctionKey, type FunctionKey } from "./kana";
+import { applyFunctionKey, isFunctionKey, symbolWidth, type FunctionKey } from "./kana";
 import { caretSegment, countRows, heldSegment, isLineBreak, stepTopicRow, wrappedLineStart } from "./lines";
 import { flush } from "./romaji";
 import { CorrectionTracker, type KeyKind, type Left } from "./typingStats";
@@ -2044,11 +2044,15 @@ function CandidateList({ segment, anchor }: { segment: Segment; anchor: () => HT
   const shown = segment.candidates.slice(from, from + CANDIDATE_LIST_SIZE);
   return (
     <ol className="candidates" ref={ref}>
-      {shown.map((c, j) => (
-        <li key={from + j} className={from + j === segment.selected ? "selected" : ""}>
-          {c}
-        </li>
-      ))}
+      {shown.map((c, j) => {
+        const width = symbolWidth(c);
+        return (
+          <li key={from + j} className={from + j === segment.selected ? "selected" : ""}>
+            {c}
+            {width && <span className="width">{width}</span>}
+          </li>
+        );
+      })}
       <li className="count">
         {segment.selected + 1}/{n}
       </li>

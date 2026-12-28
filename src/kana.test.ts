@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { applyFunctionKey, toFullAscii, toHalfAscii, toHalfKatakana, toKatakana, toRomaji } from "./kana";
+import { applyFunctionKey, symbolWidth, toFullAscii, toHalfAscii, toHalfKatakana, toKatakana, toRomaji } from "./kana";
+
+describe("symbolWidth", () => {
+  it("半角と全角の記号を見分ける", () => {
+    for (const s of [":", ":を", "\"", "\\", "50%", "五十%を", "()", "¥", "｢｣", "...", " "]) expect(symbolWidth(s), s).toBe("半角");
+    for (const s of ["：", "：を", "＂", "＼", "50％", "（）", "￥", "「」", "。", "～", "　"]) expect(symbolWidth(s), s).toBe("全角");
+  });
+  it("記号でないもの・片方の幅しかない記号・混ざったものには付けない", () => {
+    for (const s of ["コロン", "転ん", "→", "※", "UI", "ＵＩ", "123", "ラーメン", "トレード・マーク", "!？", ""]) {
+      expect(symbolWidth(s), s).toBeNull();
+    }
+  });
+});
 
 describe("toRomaji", () => {
   it("ヘボン式寄りのローマ字にする", () => {
