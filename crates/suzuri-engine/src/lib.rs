@@ -9,6 +9,7 @@ pub mod history;
 pub mod kana;
 pub mod learned;
 pub mod suggest;
+pub mod symbols;
 pub mod topic;
 pub mod user_dict;
 

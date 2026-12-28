@@ -13,6 +13,7 @@ use crate::context::ContextKind;
 use crate::dict::Dictionary;
 use crate::history::Committed;
 use crate::kana::{ascii_variants, hiragana_to_katakana, symbol_variants};
+use crate::symbols;
 use crate::topic::TopicVectors;
 use crate::user_dict::fold_char;
 
@@ -37,6 +38,8 @@ const NUMBER_COST: i32 = 700;
 const BEAM_WIDTH: usize = 50;
 /// 文節ごとに返す候補の最大数（ひらがな・カタカナは別に足す）
 const MAX_CANDIDATES: usize = 30;
+/// 記号の名前のうち、ふつうの語としてもよく使う読み（「ほし」）で、記号を候補の何番目から出すか
+const COMMON_SYMBOL_POSITION: usize = 5;
 const BOS_EOS: u16 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +241,7 @@ impl Engine {
         }
         cuts.sort_unstable();
         cuts.dedup();
+        self.join_symbol_names(&lat, &path, &mut cuts, &is_fixed);
 
         let mut edges = vec![0];
         edges.extend(cuts);
@@ -251,6 +255,64 @@ impl Engine {
             segments.push(segment);
         }
         Conversion { segments }
+    }
+
+    /// 2つ以上の文節に分かれた記号の名前（「だぶる｜くぉーてーしょん」）を1文節にまとめ、記号の候補を出せるようにする。
+    /// 固定した区切りは消さない。ふつうの語としても使う読みはまとめない
+    fn join_symbol_names(&self, lat: &Lattice, path: &[usize], cuts: &mut Vec<usize>, is_fixed: &[bool]) {
+        let n = lat.len();
+        let mut start = 0;
+        while start < n {
+            let next = cuts.iter().copied().find(|&c| c > start).unwrap_or(n);
+            // 名前の終わりは、今の区切りか、付属語（「〜を」）の手前
+            let end = path
+                .iter()
+                .map(|&i| &lat.nodes[i])
+                .filter(|node| next < node.end && node.end <= start + symbols::MAX_NAME_CHARS)
+                .filter(|node| {
+                    node.end == n
+                        || cuts.contains(&node.end)
+                        || path.iter().any(|&i| lat.nodes[i].start == node.end && self.dict.is_functional(lat.nodes[i].lid))
+                })
+                .map(|node| node.end)
+                .filter(|&end| !is_fixed[start + 1..end].contains(&true))
+                .filter(|&end| symbols::lookup(lat.slice(start..end)).is_some_and(|name| !name.common))
+                .max();
+            if let Some(end) = end {
+                cuts.retain(|&c| c <= start || end <= c);
+            }
+            start = cuts.iter().copied().find(|&c| c > start).unwrap_or(n);
+        }
+    }
+
+    /// 文節が記号の名前（「ころん」）か、名前に付属語が付いたもの（「ころんを」）なら、記号の候補を足す
+    fn add_symbols(&self, lat: &Lattice, path: &[usize], range: Range<usize>, candidates: &mut Vec<String>) {
+        // 後ろが付属語だけになる位置のうち、名前になる一番長いもの
+        let nodes = path.iter().rev().map(|&i| &lat.nodes[i]);
+        let mut found = None;
+        for node in nodes.filter(|node| range.start <= node.start && node.end <= range.end) {
+            found = symbols::lookup(lat.slice(range.start..node.end)).map(|name| (name, node.end));
+            if found.is_some() || !self.dict.is_functional(node.lid) {
+                break;
+            }
+        }
+        let Some((name, end)) = found else { return };
+        let tail = lat.slice(end..range.end);
+        // 名前の表記（「コロン」）が上にあればそのすぐ後ろ、なければ第1候補の後ろに入れる
+        let katakana = hiragana_to_katakana(lat.slice(range.start..end)) + tail;
+        let at = if name.common {
+            COMMON_SYMBOL_POSITION
+        } else {
+            candidates.iter().take(3).position(|c| *c == katakana).unwrap_or(0) + 1
+        };
+        let at = at.min(candidates.len());
+        // 辞書にもある記号（「%」）は、上にあればそのまま、下にあれば引き上げる
+        let mut added: Vec<String> = name.symbols.iter().map(|s| format!("{s}{tail}")).collect();
+        added.retain(|s| !candidates[..at].contains(s));
+        let mut rest = candidates.split_off(at);
+        rest.retain(|s| !added.contains(s));
+        candidates.extend(added);
+        candidates.extend(rest);
     }
 
     /// `with_learned` なら区切りの学習で覚えた語も足す
@@ -453,6 +515,7 @@ impl Engine {
         let mut best_content_end = 0;
         // 最良の並びの自立語が読みのどこで終わるか（文字位置）
         let mut content_reading_end = range.start;
+        let mut content_is_noun = false;
         for node in path
             .iter()
             .map(|&i| &lat.nodes[i])
@@ -462,6 +525,7 @@ impl Engine {
             if !self.dict.is_functional(node.lid) {
                 best_content_end = best.len();
                 content_reading_end = node.end;
+                content_is_noun = self.dict.is_noun(node.rid);
             }
         }
 
@@ -499,12 +563,16 @@ impl Engine {
                 candidates.push(s);
             }
         }
+        self.add_symbols(lat, path, range.clone(), &mut candidates);
         // 学習は、自立語だけで覚えたもの → 文節の読みで覚えたもの → 前に出た自立語 → 直前の自立語の順に先頭へ移し、
         // 細かいものほど前に来るようにする。自立語だけで覚えたもの（「けんが」で選んだ「件」）は、
         // 最良の並びの付属語を付けて（「件を」）助詞の違う文節にも効かせる
         if range.start < content_reading_end && content_reading_end < range.end {
             let content_reading = lat.slice(range.start..content_reading_end);
-            user.history.rank_with_tail(content_reading, &tail, &mut candidates);
+            // 記号の名前と同じ読みの動詞（「転んだ」）には、覚えた記号（「：」）を効かせない
+            user.history.rank_with_tail(content_reading, &tail, &mut candidates, |s| {
+                content_is_noun || !symbols::is_symbol(content_reading, s)
+            });
         }
         user.history.rank(&reading, &mut candidates);
         let (adjacent, topics) = match before.split_last() {
@@ -624,6 +692,14 @@ impl Engine {
             .iter()
             .zip(&analyses)
             .filter_map(|(s, a)| {
+                // 記号は単語の並びにないので、名前と付属語に分けて覚える（「ころんを」→「：を」なら「ころん」→「：」）
+                if let Some((reading, surface)) = split_symbol(&s.reading, &s.surface) {
+                    return (reading.len() < s.reading.len()).then(|| Committed {
+                        reading: reading.to_owned(),
+                        surface: surface.to_owned(),
+                        was_first: s.was_first,
+                    });
+                }
                 let a = a.as_ref()?;
                 let len = s.reading.chars().count();
                 (a.content_pos > 0 && a.content_pos < len && !a.content.is_empty()).then(|| Committed {
@@ -656,6 +732,10 @@ impl Engine {
             if !s.manual || s.reading.chars().count() < MIN_LEARNED_CHARS {
                 continue;
             }
+            // 記号は語として覚えない。「ころん → ：」が「転んだ」のようなほかの語に割り込むため
+            if split_symbol(&s.reading, &s.surface).is_some() {
+                continue;
+            }
             let (lid, rid, cost) = match a {
                 Some(a) => (a.lid, a.rid, a.cost - LEARNED_BONUS),
                 // カタカナやひらがなのままなど、辞書の単語の並びで作れない表記は名詞として覚える
@@ -679,6 +759,17 @@ fn content_of(candidate: &str, content_ends: &HashMap<String, usize>, tail: &str
         Some(head) if !tail.is_empty() => head.to_owned(),
         _ => candidate.to_owned(),
     }
+}
+
+/// 記号を選んだ文節（「ころんを」→「：を」）を、記号の名前と記号に分ける。記号を選んだものでなければ None
+fn split_symbol<'a>(reading: &'a str, surface: &'a str) -> Option<(&'a str, &'a str)> {
+    let ends = reading.char_indices().map(|(i, c)| i + c.len_utf8()).take(symbols::MAX_NAME_CHARS);
+    ends.filter_map(|end| {
+        let (name, tail) = reading.split_at(end);
+        let symbol = surface.strip_suffix(tail)?;
+        symbols::is_symbol(name, symbol).then_some((name, symbol))
+    })
+    .last()
 }
 
 /// 確定した文節1つ分
@@ -783,6 +874,7 @@ mod tests {
         let mut b = DictionaryBuilder::new(5, 4);
         b.set_user_pos(UserPos::Noun, NOUN);
         b.set_functional(PARTICLE, true);
+        b.set_noun(NOUN, true);
         for rid in 0..5 {
             for lid in 0..5 {
                 b.set_connection(rid, lid, 1000);
@@ -793,6 +885,7 @@ mod tests {
         b.set_connection(NOUN, PARTICLE, 100);
         b.set_connection(PARTICLE, NOUN, 200);
         b.set_connection(PARTICLE, VERB, 200);
+        b.set_connection(VERB, PARTICLE, 900);
         let words: &[(&str, u16, i16, &str)] = &[
             ("わたし", NOUN, 3000, "私"),
             ("わたし", NOUN, 4000, "渡し"),
@@ -806,6 +899,12 @@ mod tests {
             ("し", NOUN, 4000, "氏"),
             // 記号の語。英数字と記号の並び（「++」）を分けないことを確かめる
             ("+", NOUN, 500, "+"),
+            ("ころん", VERB, 3000, "転ん"),
+            ("ころん", NOUN, 3500, "コロン"),
+            ("かける", VERB, 3000, "掛ける"),
+            ("ほし", NOUN, 3000, "星"),
+            ("だぶる", NOUN, 3000, "ダブル"),
+            ("くぉーと", NOUN, 3000, "クォート"),
         ];
         for &(reading, id, cost, surface) in words {
             b.add_entry(RawEntry {
@@ -1144,6 +1243,64 @@ mod tests {
         let e = engine();
         let c = e.convert("。", &UserData::default());
         assert_eq!(c.segments[0].candidates, ["。", ".", "．"]);
+    }
+
+    #[test]
+    fn lists_symbols_by_name() {
+        let e = engine();
+        let user = UserData::default();
+        let c = e.convert("ころん", &user);
+        assert_eq!(&c.segments[0].candidates[..4], ["転ん", "コロン", ":", "："]);
+        // 付属語が付いていても出す
+        let c = e.convert("ころんを", &user);
+        assert_eq!(&c.segments[0].candidates[..3], ["コロンを", ":を", "：を"]);
+        // ふつうの語としても使う読みでは、上の候補を押しのけない
+        let c = e.convert("ほし", &user);
+        assert_eq!(c.segments[0].candidates[0], "星");
+        assert!(c.segments[0].candidates.contains(&"★".to_string()));
+        // 名前がほかの語の一部なら出さない
+        let c = e.convert_with_boundaries("ころんはし", &[], &user);
+        assert!(!c.segments[0].candidates.iter().any(|s| s.contains('：')));
+    }
+
+    #[test]
+    fn joins_split_symbol_name() {
+        let e = engine();
+        let user = UserData::default();
+        let c = e.convert("はしをだぶるくぉーとを", &user);
+        assert_eq!(view(&c), [(0, 3, "橋を"), (3, 11, "ダブルクォートを")]);
+        assert_eq!(c.segments[1].candidates[1], "\"を");
+        // 手で置いた区切りは消さない
+        let c = e.convert_with_boundaries("だぶるくぉーと", &[3], &user);
+        assert_eq!(c.segments.len(), 2);
+    }
+
+    #[test]
+    fn learns_symbol_without_affecting_verbs() {
+        let e = engine();
+        let mut user = UserData::default();
+        let segment = CommitSegment {
+            reading: "ころんを".into(),
+            surface: "：を".into(),
+            was_first: false,
+            manual: true,
+        };
+        e.commit(&mut user, &[segment]);
+        let first = |s: &str| e.convert(s, &user).segments[0].candidates[0].clone();
+        assert_eq!(first("ころんを"), "：を");
+        assert_eq!(first("ころんは"), "：は");
+        assert_eq!(first("ころん"), "：");
+        // 記号の名前と同じ読みの動詞には、付属語が付いたときに効かせない
+        let segment = CommitSegment {
+            reading: "かける".into(),
+            surface: "×".into(),
+            was_first: false,
+            manual: true,
+        };
+        e.commit(&mut user, &[segment]);
+        let first = |s: &str| e.convert(s, &user).segments[0].candidates[0].clone();
+        assert_eq!(first("かける"), "×");
+        assert_eq!(first("かけるは"), "掛けるは");
     }
 
     #[test]
