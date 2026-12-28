@@ -122,7 +122,7 @@ fn main() -> Result<()> {
     fs::write(
         out_dir.join("THIRD_PARTY_LICENSES.txt"),
         format!(
-            "スズリの辞書は Mozc（https://github.com/google/mozc, コミット {MOZC_COMMIT}）の OSS 辞書から生成しています。\n\n\
+            "Suzuri の辞書は Mozc（https://github.com/google/mozc, コミット {MOZC_COMMIT}）の OSS 辞書から生成しています。\n\n\
              ===== Mozc LICENSE =====\n\n{}\n\n===== Mozc dictionary_oss/README.txt =====\n\n{}\n\n\
              文の話題を判断する単語ベクトルは chiVe v1.3 mc90（https://github.com/WorksApplications/chiVe）から、\
              次元と語を減らして生成しています。\n\

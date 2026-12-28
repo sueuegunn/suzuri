@@ -51,7 +51,7 @@ fn open_settings(app: &tauri::AppHandle) {
         return;
     }
     let built = tauri::WebviewWindowBuilder::new(app, SETTINGS_LABEL, tauri::WebviewUrl::App("index.html#settings".into()))
-        .title("スズリの設定")
+        .title(format!("Suzuriの設定(v{})", app.package_info().version))
         .inner_size(480.0, 720.0)
         .resizable(false)
         .center()
@@ -132,7 +132,7 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().cloned().ok_or("アイコンがありません")?)
-                .tooltip("スズリ")
+                .tooltip("Suzuri")
                 .menu(&Menu::with_items(app, &[&open, &settings, &quit])?)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
@@ -211,5 +211,5 @@ fn main() {
             commands::set_custom_keyboards,
         ])
         .run(tauri::generate_context!())
-        .expect("スズリを起動できません");
+        .expect("Suzuri を起動できません");
 }
