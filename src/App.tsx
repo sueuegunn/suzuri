@@ -28,6 +28,7 @@ import {
   engineOrder,
   pinForKey,
   selectedRange,
+  suggestionPlace,
   type KeySelection,
   clampPin,
   emptySession,
@@ -638,9 +639,13 @@ export default function App() {
   const acceptSuggestion = () => {
     const s = sessionRef.current;
     const sg = visibleSuggestion(s, suggestionRef.current);
-    if (!sg || !s.segments) return;
+    const place = sg && s.segments && suggestionPlace(s.segments, sg.matched, sg.surface);
+    if (!sg || !s.segments || !place) return;
     const rest = Array.from(sg.reading).slice(sg.matched).join("");
-    const start = length(s.kana) - sg.matched;
+    // 文節の途中から始まる語（「suzuri, ya」）で、打った表記にそのまま続けられるときは、文節を分けずに続きだけを足す
+    const joined = place.inside && place.rest !== null;
+    const start = joined ? s.segments[place.from].start : length(s.kana) - sg.matched;
+    const surface = joined ? place.head + sg.surface : sg.surface;
     const kana = s.kana + rest;
     const end = length(kana);
     // 一致した部分の内側の区切りは外し、先頭で区切る
@@ -651,8 +656,8 @@ export default function App() {
     run(kana, s.segments, engine.convertWithBoundaries(kana, boundaries), undefined, (segments) =>
       segments.map((x) => {
         if (x.start !== start || x.end !== end) return x;
-        const found = x.candidates.indexOf(sg.surface);
-        const candidates = found < 0 ? [...x.candidates, sg.surface] : x.candidates;
+        const found = x.candidates.indexOf(surface);
+        const candidates = found < 0 ? [...x.candidates, surface] : x.candidates;
         return choose(x, candidates, found < 0 ? candidates.length - 1 : found);
       }),
     );
@@ -1652,7 +1657,10 @@ export default function App() {
                           }}
                         >
                           {ghost?.hideFrom != null && i >= ghost.hideFrom ? (
-                            i === segments.length - 1 && <span className="suggestion">{ghost.replace}</span>
+                            <>
+                              {i === ghost.hideFrom && ghost.head}
+                              {i === segments.length - 1 && <span className="suggestion">{ghost.replace}</span>}
+                            </>
                           ) : (
                             seg.candidates[seg.selected]
                           )}
@@ -1829,28 +1837,22 @@ type SuggestionFor = Suggestion & { kana: string };
 /** 続き（サジェスト）を出せるか。入力カーソルが末尾にあり、打ちかけのローマ字がなく、探したときから読みが変わっていないときだけ */
 function visibleSuggestion(s: Session, sg: SuggestionFor | null): SuggestionFor | null {
   if (!sg || !s.segments || sg.kana !== s.kana || s.pending !== "" || s.caret !== length(s.kana)) return null;
-  return sg;
+  return suggestionPlace(s.segments, sg.matched, sg.surface) && sg;
 }
 
 /**
  * 打っている語の続きを、最後の文節の候補の行に薄く出す内容。ひらがなの行には出さない（Tab で採ったら両方に足す）。
  * 続きの語は、打っている途中で割れて（「アニメ｜ー」）いくつかの文節にかかることがある。かかる文節の今の候補を
  * つないだもの（「アニメー」）で語の表記が始まれば、足す部分（「ション」）だけを最後の文節の後ろに出す（rest）。
- * そうでなければ、かかる文節の候補を隠し（hideFrom 番目以降）、語の表記を最後の文節に出す（replace）
+ * そうでなければ、かかる文節の候補を隠し（hideFrom 番目以降）、語の表記を最後の文節に出す（replace）。
+ * 語が文節の途中から始まるとき（「suzuri, ya」）は、その前の部分（head）は隠さずに出す
  */
 function suggestionGhost(s: Session, sg: SuggestionFor | null) {
   const shown = visibleSuggestion(s, sg);
-  const segs = s.segments;
-  if (!shown || !segs) return null;
-  const start = length(s.kana) - shown.matched;
-  const from = segs.findIndex((seg) => seg.start === start);
-  if (from < 0) return null;
-  const typed = segs
-    .slice(from)
-    .map((seg) => seg.candidates[seg.selected])
-    .join("");
-  if (shown.surface.startsWith(typed)) return { rest: shown.surface.slice(typed.length), replace: null, hideFrom: null };
-  return { rest: null, replace: shown.surface, hideFrom: from };
+  const place = shown && s.segments && suggestionPlace(s.segments, shown.matched, shown.surface);
+  if (!place) return null;
+  if (place.rest !== null) return { rest: place.rest, head: "", replace: null, hideFrom: null };
+  return { rest: null, head: place.head, replace: shown.surface, hideFrom: place.from };
 }
 
 /** 案内の項目の区切り */

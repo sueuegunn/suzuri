@@ -298,6 +298,32 @@ export function carrySelections(
   });
 }
 
+/**
+ * 打っている語の続き（サジェスト）を候補の行にどう出すか。`matched` は読みの末尾の何文字が語の先頭と一致したか。
+ * 語の始まりまでの、始まりを含む文節の表記を `head`、打った部分の表記に足す分を `rest` に入れる。
+ * 表記が打った部分から続かないときは rest を null にし、`from` 番目以降の文節の表記を隠して語の表記を出す。
+ * `inside` は、語が文節の途中から始まるか（「suzuri, ya」の「ya」）。始まりを決められなければ null
+ */
+export function suggestionPlace(
+  segments: Segment[],
+  matched: number,
+  surface: string,
+): { from: number; head: string; rest: string | null; inside: boolean } | null {
+  const n = segments[segments.length - 1]?.end ?? 0;
+  const start = n - matched;
+  const from = segments.findIndex((seg) => seg.start <= start && start < seg.end);
+  if (from < 0) return null;
+  const shown = segments.slice(from).map((seg) => seg.candidates[seg.selected]);
+  const offset = start - segments[from].start;
+  const first = Array.from(shown[0]);
+  // 文節の途中から始まるときは、表記が読みと1文字ずつ対応している（英数字の並び）ときだけ分けられる
+  if (offset > 0 && first.length !== length(segments[from].reading)) return null;
+  const head = first.slice(0, offset).join("");
+  const typed = first.slice(offset).join("") + shown.slice(1).join("");
+  const rest = surface.startsWith(typed) ? surface.slice(typed.length) : null;
+  return { from, head, rest, inside: offset > 0 };
+}
+
 /** ピンを動かせる範囲（両隣のピンの内側）に収める。動かせないときは null */
 export function clampPin(boundaries: number[], index: number, target: number, n: number): number | null {
   const lo = index > 0 ? boundaries[index - 1] + 1 : 1;

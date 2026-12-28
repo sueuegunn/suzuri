@@ -20,9 +20,33 @@ import {
   shiftRomaji,
   shiftSegments,
   splice,
+  suggestionPlace,
   typeRomaji,
   type Segment,
 } from "./session";
+
+describe("suggestionPlace", () => {
+  const seg = (start: number, reading: string, surface = reading): Segment => ({
+    start,
+    end: start + Array.from(reading).length,
+    reading,
+    candidates: [surface],
+    selected: 0,
+  });
+  it("文節の先頭から始まる語", () => {
+    const segs = [seg(0, "あにめ", "アニメ"), seg(3, "ー")];
+    expect(suggestionPlace(segs, 4, "アニメーション")).toEqual({ from: 0, head: "", rest: "ション", inside: false });
+    expect(suggestionPlace(segs, 4, "動画")).toEqual({ from: 0, head: "", rest: null, inside: false });
+  });
+  it("英数字の並びの途中から始まる語", () => {
+    const segs = [seg(0, "これは"), seg(3, "suzuri, ya")];
+    expect(suggestionPlace(segs, 2, "yalgi")).toEqual({ from: 1, head: "suzuri, ", rest: "lgi", inside: true });
+    expect(suggestionPlace(segs, 2, "Yalgi")).toEqual({ from: 1, head: "suzuri, ", rest: null, inside: true });
+  });
+  it("表記が読みと1文字ずつ対応しない文節の途中からは出さない", () => {
+    expect(suggestionPlace([seg(0, "きょうya", "今日ya")], 2, "yalgi")).toBeNull();
+  });
+});
 
 describe("shiftBoundaries", () => {
   it("adds text typed at a boundary to the left segment", () => {

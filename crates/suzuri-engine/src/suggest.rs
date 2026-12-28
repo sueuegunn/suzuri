@@ -11,6 +11,9 @@ use crate::{Engine, UserData};
 
 /// 続きに出す語の読みの長さの下限（文字数）
 pub const MIN_WORD_CHARS: usize = 7;
+/// ユーザー辞書の英数字・記号だけの読みの語の、読みの長さの下限。かなの語より短くても出す
+/// （登録した固有の名前はつづりを確かめたいことがあり、英数モードでは日本語の候補とも紛れないため）
+pub const MIN_ASCII_WORD_CHARS: usize = 5;
 /// ユーザー辞書・学習した語で、何文字打ったら続きを出すか。1文字だと当たりすぎる
 pub const MIN_TYPED_CHARS: usize = 2;
 /// システム辞書で、何文字打ったら続きを出すか。辞書は語が多く、短いと関係のない語が出やすい
@@ -40,12 +43,19 @@ pub struct Suggestion {
 impl Engine {
     /// 読み `kana` の続きを1つ返す。`starts` は打っている語が始まりうる位置（文字単位。ふつうは最後の文節と
     /// その1つ前の文節の先頭）で、先に挙げた位置から順に探し、見つかったところで止める。
-    /// 同じ位置では、ユーザー辞書の新しい語、学習した新しい語、システム辞書のコストの低い語の順に選ぶ
+    /// 同じ位置では、ユーザー辞書の新しい語、学習した新しい語、システム辞書のコストの低い語の順に選ぶ。
+    /// 半角の英数字と記号の並びは1文節にまとまるので（「suzuri, ya」）、見つからなければ並びの中の語の始まりからも、
+    /// ユーザー辞書だけを探す
     pub fn suggest(&self, kana: &str, starts: &[usize], user: &UserData) -> Option<Suggestion> {
         let chars: Vec<char> = kana.chars().collect();
         starts.iter().find_map(|&start| {
             let typed = chars.get(start..)?;
             self.suggest_from(typed, user)
+        })
+        .or_else(|| {
+            ascii_word_starts(&chars, user.dictionary.max_chars())
+                .into_iter()
+                .find_map(|start| suggest_user_word(&chars[start..], user))
         })
     }
 
@@ -57,12 +67,10 @@ impl Engine {
             reading: reading.to_owned(),
             surface: surface.to_owned(),
         };
+        if let Some(s) = suggest_user_word(typed, user) {
+            return Some(s);
+        }
         if typed.len() >= MIN_TYPED_CHARS {
-            // ユーザー辞書は登録した順なので、後ろほど新しい
-            let words = user.dictionary.words();
-            if let Some(w) = words.iter().rev().find(|w| long_enough(&w.reading) && extends(&w.reading, &folded)) {
-                return Some(found(&w.reading, &w.surface));
-            }
             // 学習データは文節（「会議室で」）で覚えているので、システム辞書に同じ読みと表記の名詞があるものだけを使う
             if let Some((r, s, _)) = user
                 .history
@@ -141,6 +149,33 @@ impl Engine {
         }
         Some(found(reading, surface))
     }
+}
+
+/// 打ちかけの読み `typed` で始まる、それより長いユーザー辞書の語
+fn suggest_user_word(typed: &[char], user: &UserData) -> Option<Suggestion> {
+    if typed.len() < MIN_TYPED_CHARS {
+        return None;
+    }
+    let folded: Vec<char> = typed.iter().map(|&c| fold_char(c)).collect();
+    let long = |r: &str| long_enough(r) || (r.is_ascii() && r.len() >= MIN_ASCII_WORD_CHARS);
+    // 登録した順なので、後ろほど新しい
+    let words = user.dictionary.words();
+    let w = words.iter().rev().find(|w| long(&w.reading) && extends(&w.reading, &folded))?;
+    Some(Suggestion {
+        matched: typed.len(),
+        reading: w.reading.clone(),
+        surface: w.surface.clone(),
+    })
+}
+
+/// 末尾まで続く半角の英数字・記号・空白の並びの中で、英数字の語が始まる位置（「suzuri, ya」の「s」と「y」）。
+/// 空白や記号を含む登録語（「foo bar」）も途中から続けられるよう、前のものから順に返す。
+/// `max` は登録した読みの長さの上限で、それより前から始まる語は続きがないので見ない
+fn ascii_word_starts(chars: &[char], max: usize) -> Vec<usize> {
+    let from = chars.iter().rposition(|c| !(c.is_ascii_graphic() || *c == ' ')).map_or(0, |i| i + 1);
+    (from.max(chars.len().saturating_sub(max))..chars.len())
+        .filter(|&i| chars[i].is_ascii_alphanumeric() && (i == 0 || !chars[i - 1].is_ascii_alphanumeric()))
+        .collect()
 }
 
 /// 続きに出せる長さの語か
@@ -259,6 +294,29 @@ mod tests {
         assert_eq!(e.suggest("あにめ", &[0], &user).unwrap().surface, "アニメーション部");
         // 最後の文節（「め」）では見つからなければ、1つ前の文節の先頭から探す
         assert_eq!(e.suggest("あにめ", &[2, 0], &user).unwrap().matched, 3);
+    }
+
+    #[test]
+    fn suggests_user_words_inside_ascii_run() {
+        let e = engine();
+        let mut user = UserData::default();
+        for w in ["suzuri", "yalgi", "foo bar", "abcd"] {
+            user.dictionary.add(w, w, UserPos::Noun).unwrap();
+        }
+        // 並び全体が1文節なので、始まりは先頭だけが渡される
+        let get = |kana: &str| e.suggest(kana, &[0], &user).map(|s| (s.matched, s.surface));
+        assert_eq!(get("su"), Some((2, "suzuri".into())));
+        assert_eq!(get("suzuri, ya"), Some((2, "yalgi".into())));
+        assert_eq!(get("suzuri/Yal"), Some((3, "yalgi".into())));
+        assert_eq!(get("これはya"), Some((2, "yalgi".into())));
+        // 空白を含む語は、空白の前の始まりから続ける
+        assert_eq!(get("suzuri, foo b"), Some((5, "foo bar".into())));
+        // 1文字・語の途中・打ち終えた語・短い語では出さない
+        assert_eq!(get("suzuri, y"), None);
+        assert_eq!(get("suzuri, xya"), None);
+        assert_eq!(get("suzuri, yalgi"), None);
+        assert_eq!(get("suzuri, ab"), None);
+        assert_eq!(get("suzuri, "), None);
     }
 
     #[test]
