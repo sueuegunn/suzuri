@@ -40,6 +40,9 @@ const BEAM_WIDTH: usize = 50;
 const MAX_CANDIDATES: usize = 30;
 /// 記号の名前のうち、ふつうの語としてもよく使う読み（「ほし」）で、記号を候補の何番目から出すか
 const COMMON_SYMBOL_POSITION: usize = 5;
+/// 手でつないだ文節の先頭が付属語で、そのすぐ後ろに文節の切れ目が残る並び（「は｜着物」）に足すコスト。
+/// 同じ範囲を1語にした並び（「履物」）を先に出す。並びがほかになければ、そのまま選ばれる
+const LEADING_FUNCTIONAL_COST: i32 = 3000;
 const BOS_EOS: u16 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +211,9 @@ impl Engine {
             is_fixed[b] = true;
         }
 
-        let path = self.best_path(&lat, &is_fixed);
+        // 前後の区切りが決まっていて、中を自動で区切らない文節の内側か
+        let joined: Vec<bool> = (0..=n).map(|p| !is_fixed[p] && !inside(p) && 0 < p && p < n).collect();
+        let path = self.best_path(&lat, &is_fixed, &joined);
 
         // 自動で区切る範囲では、最良経路の品詞の並びから境界を足す
         // 半角の英数字と記号の並びの中は区切らない。辞書に記号の語（「+」）があると、
@@ -447,13 +452,16 @@ impl Engine {
         }
     }
 
-    /// 固定した境界をまたがない範囲で、コスト最小の経路（ノード番号の列）を返す
-    fn best_path(&self, lat: &Lattice, is_fixed: &[bool]) -> Vec<usize> {
+    /// 固定した境界をまたがない範囲で、コスト最小の経路（ノード番号の列）を返す。
+    /// `joined` は、区切りの決まった文節の内側の位置
+    fn best_path(&self, lat: &Lattice, is_fixed: &[bool], joined: &[bool]) -> Vec<usize> {
         let n = lat.len();
         let allowed = |node: &Node| !(node.start + 1..node.end).any(|p| is_fixed[p]);
         let mut cost = vec![i32::MAX; lat.nodes.len()];
         let mut back = vec![usize::MAX; lat.nodes.len()];
-        for p in 0..n {
+        // 文節の先頭からここまで付属語だけか
+        let mut lead = vec![false; lat.nodes.len()];
+        for (p, &joined) in joined.iter().enumerate().take(n) {
             for &i in &lat.by_start[p] {
                 let node = &lat.nodes[i];
                 if !allowed(node) {
@@ -465,13 +473,18 @@ impl Engine {
                     lat.by_end[p]
                         .iter()
                         .filter(|&&j| cost[j] != i32::MAX)
-                        .map(|&j| (cost[j] + self.dict.connection_cost(lat.nodes[j].rid, node.lid), j))
+                        .map(|&j| {
+                            let rid = lat.nodes[j].rid;
+                            let extra = self.leading_cost(joined && lead[j], rid, node.lid);
+                            (cost[j] + self.dict.connection_cost(rid, node.lid) + extra, j)
+                        })
                         .min()
                         .unwrap_or((i32::MAX, usize::MAX))
                 };
                 if best != i32::MAX {
                     cost[i] = best + node.cost;
                     back[i] = from;
+                    lead[i] = self.dict.is_functional(node.lid) && (!joined || lead[from]);
                 }
             }
         }
@@ -488,6 +501,11 @@ impl Engine {
         }
         path.reverse();
         path
+    }
+
+    /// 文節の先頭から付属語だけが続いた（`lead`）あとに、切れ目をはさんで次の語が来るときに足すコスト
+    fn leading_cost(&self, lead: bool, rid: u16, lid: u16) -> i32 {
+        if lead && self.dict.is_boundary(rid, lid) { LEADING_FUNCTIONAL_COST } else { 0 }
     }
 
     /// 前後の単語を文脈として固定し、`range` の中だけで上位の候補を求める。
@@ -533,7 +551,7 @@ impl Engine {
         let mut content_ends: HashMap<String, usize> = HashMap::new();
         content_ends.insert(best.clone(), best_content_end);
         let mut finals: Vec<(i32, String)> = self
-            .beam(lat, range.clone(), left)
+            .beam(lat, range.clone(), left, true)
             .into_iter()
             .map(|x| {
                 content_ends.entry(x.surface.clone()).or_insert(x.content_end);
@@ -595,8 +613,9 @@ impl Engine {
         (segment, content)
     }
 
-    /// `range` の中の単語の並びを、左の文脈 `left` から始めて上位だけ求める。コストは右の文脈とのつながりを含まない
-    fn beam(&self, lat: &Lattice, range: Range<usize>, left: u16) -> Vec<Partial> {
+    /// `range` の中の単語の並びを、左の文脈 `left` から始めて上位だけ求める。コストは右の文脈とのつながりを含まない。
+    /// `in_segment` なら、付属語で始まる並びを後ろに回す（学習のために語のコストを求めるときは回さない）
+    fn beam(&self, lat: &Lattice, range: Range<usize>, left: u16, in_segment: bool) -> Vec<Partial> {
         let mut beams: Vec<Vec<Partial>> = (range.start..=range.end).map(|_| Vec::new()).collect();
         beams[0].push(Partial {
             cost: 0,
@@ -617,8 +636,9 @@ impl Engine {
                 let functional = self.dict.is_functional(node.lid);
                 for prev in &beam {
                     let surface = format!("{}{}", prev.surface, word);
+                    let lead = in_segment && prev.lid.is_some() && prev.content_end == 0;
                     beams[node.end - range.start].push(Partial {
-                        cost: prev.cost + self.dict.connection_cost(prev.rid, node.lid) + node.cost,
+                        cost: prev.cost + self.dict.connection_cost(prev.rid, node.lid) + self.leading_cost(lead, prev.rid, node.lid) + node.cost,
                         rid: node.rid,
                         lid: Some(prev.lid.unwrap_or(node.lid)),
                         // 付属語は自立語の表記に含めない
@@ -641,7 +661,7 @@ impl Engine {
         }
         let lat = self.build_lattice(reading, user, None, false);
         let n = lat.len();
-        self.beam(&lat, 0..n, BOS_EOS)
+        self.beam(&lat, 0..n, BOS_EOS, false)
             .into_iter()
             .filter(|x| x.surface == surface)
             .min_by_key(|x| x.cost)
@@ -905,6 +925,8 @@ mod tests {
             ("ほし", NOUN, 3000, "星"),
             ("だぶる", NOUN, 3000, "ダブル"),
             ("くぉーと", NOUN, 3000, "クォート"),
+            // 付属語と名詞の並び（「は｜星」）のほうが、1語より安い
+            ("はほし", NOUN, 5500, "葉星"),
         ];
         for &(reading, id, cost, surface) in words {
             b.add_entry(RawEntry {
@@ -930,6 +952,24 @@ mod tests {
         let e = engine();
         let c = e.convert("わたしははしをわたる", &UserData::default());
         assert_eq!(view(&c), [(0, 4, "私は"), (4, 7, "橋を"), (7, 10, "渡る")]);
+    }
+
+    #[test]
+    fn prefers_a_word_over_a_leading_particle_when_joined() {
+        let e = engine();
+        let user = UserData::default();
+        let auto = e.convert("はほし", &user);
+        assert_eq!(view(&auto), [(0, 1, "は"), (1, 3, "星")]);
+        // 1つの文節につないだら、助詞で始まる並びより1語を先に出す
+        let joined = e.convert_with_boundaries("はほし", &[], &user);
+        assert_eq!(view(&joined), [(0, 3, "葉星")]);
+        assert!(joined.segments[0].candidates.contains(&"は星".to_owned()));
+        // 1語にならなければ、助詞で始まる並びのまま
+        let rest = e.convert_with_boundaries("はわたる", &[], &user);
+        assert_eq!(view(&rest), [(0, 4, "は渡る")]);
+        // 助詞だけの文節には効かない
+        let alone = e.convert_with_boundaries("わたしは", &[3], &user);
+        assert_eq!(view(&alone), [(0, 3, "私"), (3, 4, "は")]);
     }
 
     #[test]
