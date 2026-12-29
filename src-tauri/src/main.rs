@@ -76,6 +76,7 @@ fn main() {
         .setup(|app| {
             platform::setup(app);
             if let Some(overlay) = app.get_webview_window(overlay::LABEL) {
+                platform::prepare_overlay(&overlay);
                 platform::forward_lang_keys(&overlay);
             }
 

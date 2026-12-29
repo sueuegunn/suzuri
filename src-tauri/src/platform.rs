@@ -33,7 +33,7 @@ pub fn settings_title_bar<'a>(window: WebviewWindowBuilder<'a, Wry, AppHandle>) 
 #[derive(Clone, Copy)]
 pub struct Caller(isize);
 
-/// macOS はスズリを隠せば直前のアプリが前面に戻るので、覚えておくものはない
+/// macOS は呼び出し元が前面のまま（スズリが前面でも、隠せば直前のアプリに戻る）なので、覚えておくものはない
 #[cfg(not(windows))]
 #[derive(Clone, Copy)]
 pub struct Caller;
@@ -254,12 +254,131 @@ mod macos_keys {
     }
 }
 
-/// オーバーレイを出すときの準備。macOS では隠したアプリを表に戻す
+/// ウィンドウを出してアプリごと前面に出すときの準備。macOS では隠したアプリを表に戻す
 pub fn before_show(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.show();
     #[cfg(not(target_os = "macos"))]
     let _ = app;
+}
+
+/// 起動時に、オーバーレイのウィンドウを整える。macOS では、呼び出し元のアプリを前面に残したまま
+/// キー入力だけを受け取れるパネルに変える。メインスレッドから呼ぶ
+pub fn prepare_overlay(overlay: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    macos_panel::convert(overlay);
+    #[cfg(not(target_os = "macos"))]
+    let _ = overlay;
+}
+
+/// オーバーレイを出してキー入力を受け取る。macOS ではスズリを前面のアプリにしない
+pub fn show_overlay(app: &AppHandle, overlay: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if macos_panel::converted() {
+        macos_panel::unhide_app();
+        // set_focus はスズリを前面のアプリにしてしまうので呼ばない。show だけでキー入力の宛先になる
+        let _ = overlay.show();
+        return;
+    }
+    // macOS でパネルに変えられなかったときも、アプリごと前面に出す
+    before_show(app);
+    let _ = overlay.show();
+    let _ = overlay.set_focus();
+}
+
+/// オーバーレイを、アプリを前面に出さずにキー入力を受け取れるパネル（nonactivating panel）にする。
+/// Spotlight などと同じ種類のウィンドウで、OS 全体のキー入力を監視するわけではない
+#[cfg(target_os = "macos")]
+mod macos_panel {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{ClassType, MainThreadMarker, define_class, ffi, msg_send, sel};
+    use objc2_app_kit::{NSApplication, NSPanel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
+    use tauri::WebviewWindow;
+
+    static CONVERTED: AtomicBool = AtomicBool::new(false);
+
+    define_class!(
+        // SAFETY: NSPanel は継承してよいクラスで、このクラスは変数も Drop も持たない
+        #[unsafe(super(NSPanel))]
+        #[name = "SuzuriOverlayPanel"]
+        struct OverlayPanel;
+
+        impl OverlayPanel {
+            /// 枠のないパネルは、そのままではキー入力の宛先になれない
+            #[unsafe(method(canBecomeKeyWindow))]
+            fn can_become_key_window(&self) -> bool {
+                true
+            }
+
+            #[unsafe(method(canBecomeMainWindow))]
+            fn can_become_main_window(&self) -> bool {
+                false
+            }
+        }
+    );
+
+    /// パネルに変えられたか。変えられなければ、アプリごと前面に出す
+    pub fn converted() -> bool {
+        CONVERTED.load(Ordering::Relaxed)
+    }
+
+    /// Tauri はウィンドウを NSWindow の子クラスとして作り、パネルとしては作れないので、作ったあとでクラスを差し替える
+    pub fn convert(overlay: &WebviewWindow) {
+        let Ok(ptr) = overlay.ns_window() else {
+            return;
+        };
+        let panel = OverlayPanel::class();
+        // SAFETY: ns_window はアプリが終わるまで生きているオーバーレイの NSWindow で、ここはメインスレッド
+        let window = unsafe { &*ptr.cast::<NSWindow>() };
+        // SAFETY: class は引数のない読み取りだけのメソッド
+        let current: &AnyClass = unsafe { msg_send![window, class] };
+        // 差し替え先のほうが大きいと、確保した領域の外を触ってしまう
+        if panel.instance_size() > current.instance_size() {
+            eprintln!("オーバーレイをパネルに変えられません。アプリごと前面に出します");
+            return;
+        }
+        // SAFETY: どちらも NSWindow の子クラスで、大きさは上で確かめた。元のクラスの変数（tao の focusable）は、
+        // 差し替えたあとに set_focusable を呼ばないので触られない
+        unsafe { ffi::object_setClass(ptr.cast::<AnyObject>(), panel) };
+
+        // 種類を変えるとキー入力の受け手が外れることがあるので、元に戻す
+        let responder = window.firstResponder();
+        window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        window.makeFirstResponder(responder.as_deref());
+        // 作ったあとで種類を変えただけでは、クリックしたときにアプリが前面に出る設定が残ることがある。
+        // 公開されていないメソッドなので、あるときだけ呼ぶ
+        // SAFETY: 真偽値を1つ取るメソッドで、あることを確かめてから呼ぶ
+        unsafe {
+            let responds: bool = msg_send![window, respondsToSelector: sel!(_setPreventsActivation:)];
+            if responds {
+                let _: () = msg_send![window, _setPreventsActivation: true];
+            }
+        }
+        // スズリは前面のアプリにならないので、そのせいで隠れないようにする
+        window.setHidesOnDeactivate(false);
+        // アプリを前面に出さなくても、いまの操作スペースやフルスクリーンのアプリの上に出す
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::MoveToActiveSpace | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        CONVERTED.store(true, Ordering::Relaxed);
+    }
+
+    /// 隠したアプリを、前面には出さずに表に戻す
+    pub fn unhide_app() {
+        if let Some(mtm) = MainThreadMarker::new() {
+            let app = NSApplication::sharedApplication(mtm);
+            if app.isHidden() {
+                app.unhideWithoutActivation();
+            }
+        }
+    }
+
+    /// スズリが前面のアプリか。設定画面を使っているときに呼び出すとこうなる
+    pub fn app_is_active() -> bool {
+        MainThreadMarker::new().is_none_or(|mtm| NSApplication::sharedApplication(mtm).isActive())
+    }
 }
 
 /// フォーカスを呼び出し元に戻し、戻せたかを返す。呼び出し元のウィンドウが閉じられていたら何もしない。
@@ -277,10 +396,14 @@ pub fn return_focus(app: &AppHandle, to: Caller) -> bool {
     {
         use tauri::Manager;
         let _ = to;
-        // アプリを隠すときに出ていたウィンドウは、次にアプリを表に戻したとき（before_show）に元の位置で出てしまう。
+        // アプリを隠すときに出ていたウィンドウは、次にアプリを表に戻したとき（show_overlay）に元の位置で出てしまう。
         // 先にオーバーレイを隠しておき、呼び出し直したときに前の位置で一瞬見えないようにする
         if let Some(window) = app.get_webview_window(crate::overlay::LABEL) {
             let _ = window.hide();
+        }
+        // 呼び出し元が前面のままなら、オーバーレイを隠すだけでキー入力の宛先が戻る
+        if macos_panel::converted() && !macos_panel::app_is_active() {
+            return true;
         }
         app.hide().is_ok()
     }
