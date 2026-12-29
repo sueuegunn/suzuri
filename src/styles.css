@@ -621,6 +621,73 @@ body.settings-body {
   user-select: none;
 }
 
+.settings-body #root {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 設定ウィンドウのタイトルバー。高さは platform.rs の SETTINGS_TITLE_BAR と合わせる */
+.title-bar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* OS が描く左のボタンの高さに合わせる */
+.title-bar.mac {
+  height: 28px;
+}
+
+/* 文字やアイコンの上を押しても、タイトルバーを押したことにして動かせるようにする */
+.title-bar > img,
+.title-bar > span {
+  pointer-events: none;
+}
+
+.title-bar > img {
+  width: 16px;
+  height: 16px;
+}
+
+.window-buttons {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  display: flex;
+}
+
+.window-buttons button {
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+}
+
+.window-buttons button:hover {
+  background: var(--hover);
+}
+
+.window-buttons button.close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+.window-buttons svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+}
+
 .settings {
   padding: 20px 24px;
   font-size: 14px;
@@ -629,7 +696,8 @@ body.settings-body {
   line-height: 1.2;
   /* ウィンドウの高さいっぱいに使い、ユーザー辞書の一覧を下端まで伸ばす */
   box-sizing: border-box;
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow-y: auto;

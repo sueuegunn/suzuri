@@ -1,7 +1,7 @@
 //! OS ごとに違う処理。OS で分岐するコードはここにまとめる。
 
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
-use tauri::{App, AppHandle, WebviewWindow};
+use tauri::{App, AppHandle, WebviewWindow, WebviewWindowBuilder, Wry};
 
 /// 起動時の設定。macOS では Dock にアイコンを出さず、メニューバーだけに置く
 pub fn setup(app: &mut App) {
@@ -9,6 +9,23 @@ pub fn setup(app: &mut App) {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     #[cfg(not(target_os = "macos"))]
     let _ = app;
+}
+
+/// 設定ウィンドウのタイトルバーの高さ。画面側で描く（styles.css の .title-bar と合わせる）
+pub const SETTINGS_TITLE_BAR: f64 = if cfg!(target_os = "macos") { 28.0 } else { 32.0 };
+
+/// 設定ウィンドウのタイトルバーを、画面側（TitleBar.tsx）で描けるようにする。
+/// macOS は左のボタンだけを OS が描き、その下まで画面を広げる。ほかは枠ごと外し、ボタンも画面側で描く
+pub fn settings_title_bar<'a>(window: WebviewWindowBuilder<'a, Wry, AppHandle>) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    #[cfg(target_os = "macos")]
+    {
+        window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // 影を付けると、Windows 11 では枠を外しても角が丸くなる
+        window.decorations(false).shadow(true)
+    }
 }
 
 /// スズリを呼び出す前に前面にあったウィンドウ。貼り付けのときにフォーカスを戻す先

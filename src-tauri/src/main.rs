@@ -50,13 +50,12 @@ fn open_settings(app: &tauri::AppHandle) {
         let _ = window.set_focus();
         return;
     }
-    let built = tauri::WebviewWindowBuilder::new(app, SETTINGS_LABEL, tauri::WebviewUrl::App("index.html#settings".into()))
+    let window = tauri::WebviewWindowBuilder::new(app, SETTINGS_LABEL, tauri::WebviewUrl::App("index.html#settings".into()))
         .title(format!("Suzuriの設定 (v{})", app.package_info().version))
-        .inner_size(480.0, 720.0)
+        .inner_size(480.0, 720.0 + platform::SETTINGS_TITLE_BAR)
         .resizable(false)
-        .center()
-        .build();
-    match built {
+        .center();
+    match platform::settings_title_bar(window).build() {
         Ok(window) => {
             let _ = window.set_focus();
         }
